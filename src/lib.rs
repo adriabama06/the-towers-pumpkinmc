@@ -1,5 +1,5 @@
-//! Plugin de ejemplo para Pumpkin: añade el comando `/prueba`, que responde al
-//! jugador con sus coordenadas y deja un aviso en la consola del servidor.
+//! Example Pumpkin plugin: adds the `/prueba` command, which replies to the
+//! player with their coordinates and logs a message to the server console.
 
 use pumpkin_plugin_api::{
     Context, Plugin, PluginMetadata, Server,
@@ -10,7 +10,7 @@ use pumpkin_plugin_api::{
 };
 use tracing::info;
 
-/// Permiso necesario para ejecutar `/prueba`.
+/// Permission required to run `/prueba`.
 const PERMISSION_NODE: &str = "prueba:command.prueba";
 
 struct PruebaCommand;
@@ -24,7 +24,7 @@ impl CommandHandler for PruebaCommand {
     ) -> Result<i32, CommandError> {
         let Some(player) = sender.as_player() else {
             return Err(CommandError::CommandFailed(TextComponent::text(
-                "Solo los jugadores pueden usar /prueba.",
+                "Only players can use /prueba.",
             )));
         };
 
@@ -32,10 +32,10 @@ impl CommandHandler for PruebaCommand {
         let (x, y, z) = player.get_position();
 
         sender.send_message(TextComponent::text(&format!(
-            "Tus coordenadas son: X: {x:.2}, Y: {y:.2}, Z: {z:.2}"
+            "Your coordinates are: X: {x:.2}, Y: {y:.2}, Z: {z:.2}"
         )));
 
-        info!("Jugador {name} esta en X: {x:.2}, Y: {y:.2}, Z: {z:.2}");
+        info!("Player {name} is at X: {x:.2}, Y: {y:.2}, Z: {z:.2}");
 
         Ok(1)
     }
@@ -53,8 +53,7 @@ impl Plugin for PruebaPlugin {
             name: "prueba".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             authors: vec!["the-towers-pumpkinmc".into()],
-            description: "Añade el comando /prueba para mostrar las coordenadas del jugador."
-                .into(),
+            description: "Adds the /prueba command to show the player's coordinates.".into(),
             dependencies: vec![],
             permissions: vec![],
         }
@@ -63,14 +62,14 @@ impl Plugin for PruebaPlugin {
     async fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
         context.register_permission(&Permission {
             node: PERMISSION_NODE.into(),
-            description: "Permite ejecutar el comando /prueba".into(),
+            description: "Allows running the /prueba command".into(),
             default: PermissionDefault::Allow,
             children: Vec::new(),
         })?;
 
         let command = Command::new(
             &["prueba".to_string()],
-            "Muestra tus coordenadas actuales (X, Y, Z).",
+            "Shows your current coordinates (X, Y, Z).",
         )
         .execute(PruebaCommand);
 
@@ -78,12 +77,12 @@ impl Plugin for PruebaPlugin {
             .register_command(command, PERMISSION_NODE.to_string())
             .await;
 
-        info!("Plugin Prueba cargado: comando /prueba disponible.");
+        info!("Prueba plugin loaded: /prueba command available.");
         Ok(())
     }
 
     async fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
-        info!("Plugin Prueba descargado.");
+        info!("Prueba plugin unloaded.");
         Ok(())
     }
 }

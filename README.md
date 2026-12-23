@@ -1,146 +1,146 @@
-# The Towers — reescritura para PumpkinMC
+# The Towers — rewrite for PumpkinMC
 
-Reescritura desde cero del clásico minijuego de Minecraft **The Towers** para versiones modernas de Minecraft, implementado como plugin en Rust para [PumpkinMC](https://pumpkinmc.org/).
+A from-scratch rewrite of the classic Minecraft minigame **The Towers** for modern Minecraft versions, implemented as a Rust plugin for [PumpkinMC](https://pumpkinmc.org/).
 
-> Estado actual: **base del proyecto**. Todavía no está implementado el modo de juego; por ahora el plugin solo incluye el comando de diagnóstico `/prueba` y un entorno de pruebas rápido con Pumpkin.
-
----
-
-## ¿Qué es The Towers?
-
-**The Towers** es un minijuego PvP táctico en equipo que se popularizó en servidores franceses a principios de los 2010. El mapa clásico de **Quijx** (originalmente para Minecraft 1.5.2 y actualizado después a 1.8) enfrenta a dos o más equipos en islas/bases separadas por el vacío, con torres y una zona central disputada.
-
-### Idea principal
-
-- Cada equipo tiene su **base/torre** y un **pool** (una piscina o embudo) en su interior.
-- Para **anotar un punto**, hay que entrar en la base enemiga y saltar dentro de su pool. Normalmente el jugador que puntúa vuelve inmediatamente a su base.
-- El primer equipo en alcanzar la puntuación objetivo (clásicamente **10 puntos**) gana la partida.
-- Entre medio hay que **combatir, construir puentes, romper defensas, saquear cofres y controlar los recursos del centro**.
-- En el centro suele haber **tres torres** o una isla central con recursos: lingotes de hierro, lapislázuli, botellas de experiencia, una baliza/beacon que se puede robar, etc.
-
-### Reglas clásicas del mapa original
-
-- Se pueden colocar y destruir bloques libremente.
-- Se pueden saquear los cofres enemigos, pero **no destruirlos**.
-- Los cofres de la base y la zona del pool suelen estar protegidos.
-- No se permite destruir cofres enemigos con minecarts con TNT.
-- Se pueden usar los crafts y las mecánicas normales de Minecraft.
-- Caer al vacío mata; si vas a morir, a veces conviene tirarse al vacío para no dejar equipo al enemigo.
-- Los equipos suelen ser de **3 a 5 jugadores** (en algunas versiones 4 a 8) y el mapa está pensado para jugarse en rondas repetidas.
-
-### Variantes y adaptaciones modernas
-
-Con los años han aparecido varias revisiones del modo de juego:
-
-- **2 a 4 equipos** (Rojo, Azul, Amarillo, Verde).
-- **Generadores de recursos** que aparecen periódicamente (hierro, diamantes, botellas de XP...).
-- **Kits/clases** desbloqueables (Arquero, Constructor, Minero, Guerrero, Tanque, etc.).
-- **Reaparición instantánea** en la base, con protección temporal al reaparecer.
-- **Límite de tiempo** (por ejemplo, 40 minutos); si se acaba el tiempo gana el equipo con más puntos y, en caso de empate, muerte súbita: el siguiente punto gana.
-- **Modo espectador**, estadísticas, rankings, chat de equipo, reconexión a partidas en curso y regeneración automática del mapa.
-- **Multi-arena**: varios mapas/partidas a la vez en el mismo servidor.
-
-Se han hecho versiones del concepto como el mod de Fabric de [Nucleoid](https://github.com/NucleoidMC/TheTowers), plugins de Spigot/Paper como [The Towers de xLaugh](https://www.spigotmc.org/resources/the-towers-1-8-8-26-3.138988/), además de los mapas originales publicados en [Minecraft-France](https://minecraft-france.fr/map-the-towers-1-5-2/).
+> Current status: **project foundation**. The game mode itself is not implemented yet; for now the plugin only includes the `/prueba` diagnostic command and a quick Pumpkin test server setup.
 
 ---
 
-## Objetivo de este repositorio
+## What is The Towers?
 
-Quiero **reescribir The Towers desde cero**, sin portar el código antiguo de plugins/mapas de Bukkit/Spigot, con estos objetivos:
+**The Towers** is a tactical team PvP minigame that became popular on French servers in the early 2010s. The classic map by **Quijx** (originally for Minecraft 1.5.2 and later updated to 1.8) pits two or more teams against each other on islands/bases separated by the void, with towers and a contested central area.
 
-1. **Jugarlo en versiones modernas de Minecraft**: aprovechar las versiones actuales del juego y su protocolo, sin depender de mapas ni comandos bloque antiguos.
-2. **Que funcione sobre PumpkinMC**: Pumpkin es un servidor de Minecraft escrito en Rust; el modo de juego se implementará como plugin nativo de Pumpkin en Rust compilado a WebAssembly.
-3. **Código propio y limpio**: partir de una base nueva, organizada y mantenible, en lugar de adaptar código legado.
-4. **Conservar la esencia**: puntuar saltando en el pool enemigo, construir/romper, controlar el centro, recolectar recursos y pelear en equipo.
-5. **Hacerlo configurable y moderno**: arenas configurables, equipos, puntuación, tiempo, generadores, kits, protección de zonas, estadísticas y posibilidad de varias arenas.
+### Core idea
 
-### Ideas para la hoja de ruta
+- Each team has its own **base/tower** and a **pool** (a basin or funnel) inside it.
+- To **score a point**, you must enter the enemy base and jump into their pool. The scoring player is usually sent back to their own base immediately.
+- The first team to reach the target score (classically **10 points**) wins the game.
+- In between, players must **fight, build bridges, break defenses, loot chests and control the resources in the center**.
+- The center usually has **three towers** or a central island with resources: iron ingots, lapis lazuli, XP bottles, a beacon that can be stolen, and so on.
 
-- [ ] Definir la estructura de una arena y su mapa base.
-- [ ] Sistema de salas/lobby, equipos y inicio de partida.
-- [ ] Zonas de spawn, pools y protección de bloques por equipo.
-- [ ] Detección de puntuación al entrar en el pool enemigo.
-- [ ] Generadores de recursos y cofres de equipo.
-- [ ] Kits/clases y sistema de reaparición.
-- [ ] Límite de tiempo, muerte súbita y condiciones de victoria.
-- [ ] Chat de equipo, marcador, mensajes y sonidos.
-- [ ] Estadísticas y persistencia.
-- [ ] Comandos de administración y configuración de arenas.
-- [ ] Regeneración automática del mapa entre partidas.
+### Classic map rules
+
+- Blocks can be placed and destroyed freely.
+- Enemy chests can be looted, but **not destroyed**.
+- Base chests and the pool area are usually protected.
+- Destroying enemy chests with TNT minecarts is forbidden.
+- Crafting and normal Minecraft mechanics are allowed.
+- Falling into the void kills you; if you are about to die, sometimes it is better to jump into the void than to give your gear to the enemy.
+- Teams are usually **3 to 5 players** (4 to 8 in some versions), and the map is meant to be played over repeated rounds.
+
+### Modern variants and adaptations
+
+Over the years several revisions of the game mode have appeared:
+
+- **2 to 4 teams** (Red, Blue, Yellow, Green).
+- **Resource generators** that spawn items periodically (iron, diamonds, XP bottles, etc.).
+- **Unlockable kits/classes** (Archer, Builder, Miner, Warrior, Tank, etc.).
+- **Instant respawning** at your base, with temporary spawn protection.
+- **Time limit** (for example, 40 minutes); if time runs out, the team with the most points wins, and on a tie it goes to sudden death: the next point wins.
+- **Spectator mode**, statistics, leaderboards, team chat, reconnecting to ongoing games and automatic map regeneration.
+- **Multi-arena**: several maps/games running at once on the same server.
+
+Versions of the concept include the [Nucleoid](https://github.com/NucleoidMC/TheTowers) Fabric mod, Spigot/Paper plugins such as [xLaugh's The Towers](https://www.spigotmc.org/resources/the-towers-1-8-8-26-3.138988/), as well as the original maps published on [Minecraft-France](https://minecraft-france.fr/map-the-towers-1-5-2/).
 
 ---
 
-## Estado actual del plugin
+## Goal of this repository
 
-El plugin base ya funciona y sirve para comprobar el flujo de desarrollo:
+I want to **rewrite The Towers from scratch**, without porting the old Bukkit/Spigot plugin or map code, with these goals:
 
-### Comando `/prueba`
+1. **Play it on modern Minecraft versions**: take advantage of current Minecraft versions and their protocol, without relying on old maps or command blocks.
+2. **Run on PumpkinMC**: Pumpkin is a Minecraft server written in Rust; the game mode will be implemented as a native Pumpkin plugin in Rust compiled to WebAssembly.
+3. **Original, clean code**: start from a new, organized and maintainable codebase instead of adapting legacy code.
+4. **Keep the essence**: score by jumping into the enemy pool, build/break, control the center, gather resources and fight as a team.
+5. **Make it configurable and modern**: configurable arenas, teams, scores, time, generators, kits, zone protection, statistics and support for multiple arenas.
 
-- Responde al jugador que lo ejecuta con sus coordenadas actuales: `X`, `Y`, `Z`.
-- Escribe en la consola del servidor: `Jugador <nombre> esta en X: ..., Y: ..., Z: ...`.
-- Si lo ejecuta la consola u otro emisor que no es un jugador, devuelve un error indicando que solo lo pueden usar jugadores.
+### Roadmap ideas
 
-### Probar el plugin rápidamente
+- [ ] Define the structure of an arena and its base map.
+- [ ] Room/lobby system, teams and game start.
+- [ ] Team spawn zones, pools and block protection.
+- [ ] Scoring detection when entering the enemy pool.
+- [ ] Resource generators and team chests.
+- [ ] Kits/classes and respawn system.
+- [ ] Time limit, sudden death and win conditions.
+- [ ] Team chat, scoreboard, messages and sounds.
+- [ ] Statistics and persistence.
+- [ ] Admin commands and arena configuration.
+- [ ] Automatic map regeneration between games.
 
-Requisitos: Rust con el target `wasm32-wasip3`.
+---
+
+## Current plugin status
+
+The base plugin already works and is meant to verify the development workflow:
+
+### `/prueba` command
+
+- Replies to the player who runs it with their current coordinates: `X`, `Y`, `Z`.
+- Logs to the server console: `Player <name> is at X: ..., Y: ..., Z: ...`.
+- If run by the console or any other non-player sender, returns an error saying only players can use it.
+
+### Quickly testing the plugin
+
+Requirements: Rust with the `wasm32-wasip3` target.
 
 ```bash
 rustup target add wasm32-wasip3
 ```
 
-Arrancar el servidor local de pruebas:
+Start the local test server:
 
 ```bash
 ./run-server.sh
 ```
 
-El script:
+The script:
 
-1. Descarga el binario de Pumpkin (`0.3.0+26.4-26.70`) en `.pumpkin/` si no existe.
-2. Genera `.pumpkin/pumpkin.toml` y activa `hot_reload = true`, modo offline, Bedrock desactivado y el puerto `25566` (se puede cambiar con `PUMPKIN_PORT=25567 ./run-server.sh`).
-3. Compila el plugin en release y copia `prueba.wasm` a `.pumpkin/plugins/`.
-4. Arranca el servidor en `.pumpkin/` (conéctate a `localhost:25566`).
+1. Downloads the Pumpkin binary (`0.3.0+26.4-26.70`) into `.pumpkin/` if missing.
+2. Generates `.pumpkin/pumpkin.toml` and enables `hot_reload = true`, offline mode, disables Bedrock and sets port `25566` (can be changed with `PUMPKIN_PORT=25567 ./run-server.sh`).
+3. Builds the plugin in release mode and copies `prueba.wasm` to `.pumpkin/plugins/`.
+4. Starts the server in `.pumpkin/` (connect to `localhost:25566`).
 
-Con el servidor en marcha, después de cambiar el código puedes recompilar y copiar el plugin sin reiniciar:
+While the server is running, after changing the code you can rebuild and copy the plugin without restarting:
 
 ```bash
 ./scripts/build-plugin.sh
 ```
 
-Pumpkin detecta el nuevo `.wasm` y lo recarga automáticamente gracias a `hot_reload`.
+Pumpkin detects the new `.wasm` and hot-reloads it automatically thanks to `hot_reload`.
 
-### Compilar solo el plugin
+### Building only the plugin
 
 ```bash
 cargo build --release
 ```
 
-El resultado queda en `target/wasm32-wasip3/release/prueba.wasm`.
+The output is written to `target/wasm32-wasip3/release/prueba.wasm`.
 
 ---
 
-## Estructura del proyecto
+## Project structure
 
 ```text
 .
-├── .cargo/config.toml        # Target wasm32-wasip3 por defecto
-├── Cargo.toml                # Crate del plugin (cdylib)
-├── src/lib.rs                # Plugin y comando /prueba
-├── run-server.sh             # Compila y arranca Pumpkin en local
-├── scripts/build-plugin.sh   # Recompila y copia el .wasm para hot reload
-├── .gitignore                # Rust.gitignore + servidor local
+├── .cargo/config.toml        # Default wasm32-wasip3 target
+├── Cargo.toml                # Plugin crate (cdylib)
+├── src/lib.rs                # Plugin and /prueba command
+├── run-server.sh             # Builds and starts Pumpkin locally
+├── scripts/build-plugin.sh   # Rebuilds and copies the .wasm for hot reload
+├── .gitignore                # Rust.gitignore + local server
 └── README.md
 ```
 
 ---
 
-## Referencias
+## References
 
-- [PumpkinMC](https://pumpkinmc.org/) — servidor de Minecraft en Rust.
-- [Documentación de plugins de Pumpkin](https://docs.pumpkinmc.org/plugin-dev/introduction)
-- [The Towers — mapa clásico de Quijx (1.5.2)](https://minecraft-france.fr/map-the-towers-1-5-2/)
-- [The Towers — revisión del mapa (1.8)](https://minecraft-france.fr/map-the-towers-1-8/)
-- [TheTowers de Nucleoid (Fabric)](https://github.com/NucleoidMC/TheTowers)
-- [The Towers (plugin de Spigot/Paper)](https://www.spigotmc.org/resources/the-towers-1-8-8-26-3.138988/)
+- [PumpkinMC](https://pumpkinmc.org/) — Minecraft server written in Rust.
+- [Pumpkin plugin documentation](https://docs.pumpkinmc.org/plugin-dev/introduction)
+- [The Towers — classic map by Quijx (1.5.2)](https://minecraft-france.fr/map-the-towers-1-5-2/)
+- [The Towers — map revision (1.8)](https://minecraft-france.fr/map-the-towers-1-8/)
+- [TheTowers by Nucleoid (Fabric)](https://github.com/NucleoidMC/TheTowers)
+- [The Towers (Spigot/Paper plugin)](https://www.spigotmc.org/resources/the-towers-1-8-8-26-3.138988/)
 
-> Proyecto no oficial, sin afiliación con Mojang, Microsoft, PumpkinMC ni los autores originales de The Towers.
+> Unofficial project, not affiliated with Mojang, Microsoft, PumpkinMC or the original authors of The Towers.

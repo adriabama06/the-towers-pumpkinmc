@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Compila el plugin y arranca un servidor Pumpkin local de pruebas.
-# Uso: ./run-server.sh
-# Variables opcionales: PUMPKIN_PORT (por defecto 25566).
-# Con el servidor arrancado, ./scripts/build-plugin.sh recompila y copia el
-# plugin; Pumpkin lo recarga en caliente gracias a hot_reload = true.
+# Builds the plugin and starts a local Pumpkin test server.
+# Usage: ./run-server.sh
+# Optional variables: PUMPKIN_PORT (default 25566).
+# While the server is running, ./scripts/build-plugin.sh rebuilds and copies the
+# plugin; Pumpkin hot-reloads it thanks to hot_reload = true.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,8 +22,8 @@ detect_asset() {
         Linux-aarch64|Linux-arm64) echo "pumpkin-ARM64-Linux" ;;
         Darwin-arm64) echo "pumpkin-ARM64-macOS" ;;
         *)
-            echo "Plataforma no soportada por este script: $os $arch" >&2
-            echo "Descarga Pumpkin manualmente desde https://pumpkinmc.org/download/" >&2
+            echo "Platform not supported by this script: $os $arch" >&2
+            echo "Download Pumpkin manually from https://pumpkinmc.org/download/" >&2
             exit 1
             ;;
     esac
@@ -34,19 +34,19 @@ mkdir -p "$SERVER_DIR/plugins"
 if [[ ! -x "$PUMPKIN_BIN" ]]; then
     ASSET="$(detect_asset)"
     URL="https://github.com/Pumpkin-MC/Pumpkin/releases/download/${PUMPKIN_VERSION//+/%2B}/$ASSET"
-    echo "Descargando Pumpkin $PUMPKIN_VERSION ($ASSET)..."
+    echo "Downloading Pumpkin $PUMPKIN_VERSION ($ASSET)..."
     curl -fL "$URL" -o "$PUMPKIN_BIN.tmp"
     chmod +x "$PUMPKIN_BIN.tmp"
     mv "$PUMPKIN_BIN.tmp" "$PUMPKIN_BIN"
 fi
 
-# Crea pumpkin.toml por defecto si no existe.
+# Create the default pumpkin.toml if it does not exist.
 if [[ ! -f "$SERVER_DIR/pumpkin.toml" ]]; then
     (cd "$SERVER_DIR" && "$PUMPKIN_BIN" --init-settings >/dev/null 2>&1 || true)
 fi
 
-# Ajustes para desarrollo local: recarga en caliente, modo offline, puerto
-# propio (para no chocar con otro servidor en 25565) y Bedrock desactivado.
+# Local development settings: hot reload, offline mode, a dedicated port
+# (to avoid clashing with another server on 25565) and Bedrock disabled.
 python3 - "$SERVER_DIR/pumpkin.toml" "$PUMPKIN_PORT" <<'PY'
 import re
 import sys
@@ -83,7 +83,7 @@ PY
 
 "$ROOT/scripts/build-plugin.sh"
 
-echo "Arrancando Pumpkin en $SERVER_DIR (Ctrl+C para parar)..."
-echo "Conéctate a localhost:$PUMPKIN_PORT"
+echo "Starting Pumpkin in $SERVER_DIR (Ctrl+C to stop)..."
+echo "Connect to localhost:$PUMPKIN_PORT"
 cd "$SERVER_DIR"
 exec "$PUMPKIN_BIN"

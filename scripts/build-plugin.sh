@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Compila el plugin en modo release y lo copia al servidor local de pruebas.
-# Con el servidor en marcha (hot_reload = true), Pumpkin recarga el plugin solo.
+# Builds the plugin in release mode and copies it to the local test server.
+# While the server is running (hot_reload = true), Pumpkin reloads the plugin automatically.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,4 +13,4 @@ cargo build --release
 mkdir -p "$SERVER_DIR/plugins"
 cp "$BUILD_DIR/prueba.wasm" "$SERVER_DIR/plugins/prueba.wasm"
 
-echo "Plugin copiado a $SERVER_DIR/plugins/prueba.wasm"
+echo "Plugin copied to $SERVER_DIR/plugins/prueba.wasm"
