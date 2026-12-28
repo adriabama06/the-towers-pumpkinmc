@@ -1,0 +1,201 @@
+//! `/towers` configuration commands.
+
+use std::sync::Arc;
+
+use pumpkin_plugin_api::{
+    Server,
+    command::{
+        Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs,
+        StringType,
+    },
+    commands::CommandHandler,
+    text::TextComponent,
+};
+use tracing::{error, info};
+
+use crate::{PluginState, config};
+
+/// Permission required to run `/towers`.
+pub const PERMISSION_NODE: &str = "prueba:command.towers";
+
+pub fn command(state: Arc<PluginState>) -> Command {
+    let config_node = CommandNode::literal("config").execute(TowersConfigCommand {
+        state: Arc::clone(&state),
+    });
+
+    let reload = CommandNode::literal("reload").execute(TowersReloadCommand {
+        state: Arc::clone(&state),
+    });
+
+    let set = CommandNode::literal("set").then(
+        CommandNode::argument("key", &ArgumentType::String(StringType::SingleWord)).then(
+            CommandNode::argument("value", &ArgumentType::String(StringType::Greedy)).execute(
+                TowersSetCommand {
+                    state: Arc::clone(&state),
+                },
+            ),
+        ),
+    );
+
+    Command::new(&["towers".to_string()], "The Towers plugin commands.")
+        .execute(TowersVersionCommand)
+        .then(config_node)
+        .then(reload)
+        .then(set)
+}
+
+struct TowersVersionCommand;
+
+impl CommandHandler for TowersVersionCommand {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        _args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        sender.send_message(TextComponent::text(&format!(
+            "The Towers plugin version: {}",
+            env!("CARGO_PKG_VERSION")
+        )));
+
+        Ok(1)
+    }
+}
+
+struct TowersConfigCommand {
+    state: Arc<PluginState>,
+}
+
+impl CommandHandler for TowersConfigCommand {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        _args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        let config = self.state.config.read().expect("config lock poisoned");
+
+        for line in config.summary().split(" | ") {
+            sender.send_message(TextComponent::text(line));
+        }
+
+        Ok(1)
+    }
+}
+
+struct TowersSetCommand {
+    state: Arc<PluginState>,
+}
+
+impl CommandHandler for TowersSetCommand {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        let key = match args.get_value("key") {
+            Arg::Simple(value) => value,
+
+            _ => {
+                return Err(CommandError::CommandFailed(TextComponent::text(
+                    "Missing or invalid key.",
+                )));
+            }
+        };
+
+        let mut value = match args.get_value("value") {
+            Arg::Simple(value) => value,
+
+            _ => {
+                return Err(CommandError::CommandFailed(TextComponent::text(
+                    "Missing or invalid value.",
+                )));
+            }
+        };
+
+        if value.contains("player.position") {
+            let Some(player) = sender.as_player() else {
+                return Err(CommandError::CommandFailed(TextComponent::text(
+                    "player.position can only be used by a player.",
+                )));
+            };
+
+            let (x, y, z) = player.get_position();
+
+            value = value.replace("player.position", &format!("{x} {y} {z}"));
+        }
+
+        let data_folder = &self.state.data_folder;
+
+        match config::set_value(data_folder, &key, &value) {
+            Ok(new_config) => {
+                let summary = new_config.summary();
+
+                *self.state.config.write().expect("config lock poisoned") = new_config;
+
+                info!("Updated configuration '{key}' to '{value}'");
+
+                sender.send_message(TextComponent::text(&format!("Updated {key} = {value}")));
+
+                for line in summary.split(" | ") {
+                    sender.send_message(TextComponent::text(line));
+                }
+
+                Ok(1)
+            }
+
+            Err(err) => {
+                error!("Failed to update configuration: {err}");
+
+                Err(CommandError::CommandFailed(TextComponent::text(&format!(
+                    "Failed to update configuration: {err}"
+                ))))
+            }
+        }
+    }
+}
+
+struct TowersReloadCommand {
+    state: Arc<PluginState>,
+}
+
+impl CommandHandler for TowersReloadCommand {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        _args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        let data_folder = &self.state.data_folder;
+
+        match config::load(data_folder) {
+            Ok(new_config) => {
+                let summary = new_config.summary();
+
+                *self.state.config.write().expect("config lock poisoned") = new_config;
+
+                info!(
+                    "Reloaded configuration from {data_folder}/{}: {summary}",
+                    config::CONFIG_FILE_NAME
+                );
+
+                sender.send_message(TextComponent::text("Configuration reloaded:"));
+
+                for line in summary.split(" | ") {
+                    sender.send_message(TextComponent::text(line));
+                }
+
+                Ok(1)
+            }
+
+            Err(err) => {
+                error!("Failed to reload configuration: {err}");
+
+                Err(CommandError::CommandFailed(TextComponent::text(&format!(
+                    "Failed to reload configuration: {err}"
+                ))))
+            }
+        }
+    }
+}

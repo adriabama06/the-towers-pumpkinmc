@@ -8,6 +8,9 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pumpkin-plugin-api = "0.3.0"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+toml_edit = "0.22"
 tracing = "0.1"
 
 [profile.release]

@@ -2,7 +2,7 @@
 
 A from-scratch rewrite of the classic Minecraft minigame **The Towers** for modern Minecraft versions, implemented as a Rust plugin for [PumpkinMC](https://pumpkinmc.org/).
 
-> Current status: **project foundation**. The game mode itself is not implemented yet; for now the plugin only includes the `/prueba` diagnostic command and a quick Pumpkin test server setup.
+> Current status: **project foundation**. The game mode itself is not implemented yet; for now the plugin only includes TOML configuration support, the `/towers` configuration commands and a quick Pumpkin test server setup.
 
 ---
 
@@ -72,13 +72,60 @@ I want to **rewrite The Towers from scratch**, without porting the old Bukkit/Sp
 
 ## Current plugin status
 
-The base plugin already works and is meant to verify the development workflow:
+The base plugin already works and focuses on configuration and development diagnostics:
 
-### `/prueba` command
+### Configuration
 
-- Replies to the player who runs it with their current coordinates: `X`, `Y`, `Z`.
-- Logs to the server console: `Player <name> is at X: ..., Y: ..., Z: ...`.
-- If run by the console or any other non-player sender, returns an error saying only players can use it.
+Pumpkin plugins are sandboxed WebAssembly components, so configuration is handled with native Rust file I/O and **TOML** instead of Bukkit's YAML API. On first load the plugin creates `plugins/data/prueba/config.toml` (inside `.pumpkin/` for the local test server):
+
+```toml
+win_points = 8
+
+[wait]
+spawn = [0.0, 64.0, 0.0]
+area = [[-10.0, 60.0, -10.0], [10.0, 80.0, 10.0]]
+
+[teams.blue]
+spawn = [100.0, 64.0, 0.0]
+# Blue team's cage: red players scoring here give a point to red.
+cage = [[95.0, 60.0, -5.0], [105.0, 80.0, 5.0]]
+
+[teams.red]
+spawn = [-100.0, 64.0, 0.0]
+# Red team's cage: blue players scoring here give a point to blue.
+cage = [[-105.0, 60.0, -5.0], [-95.0, 80.0, 5.0]]
+```
+
+- Points are `[x, y, z]` coordinates.
+- Areas are cuboids defined by two opposite corners, in any order; they are normalized to `min` and `max`.
+- `win_points` must be greater than 0.
+- Unknown fields and invalid coordinates are rejected with a clear error.
+- Reading/writing the config requires the `fs.read.data` and `fs.write.data` plugin permissions. `./run-server.sh` pre-approves them for the local test server via `[plugins.overrides.prueba]`.
+
+### Commands
+
+- `/towers`: shows the current plugin version.
+- `/towers config`: shows the currently loaded configuration, one entry per line.
+- `/towers set <key> <value>`: updates a value in `config.toml`, validates it, saves the file and applies it immediately. Comments in the file are preserved.
+- `/towers reload`: reloads `config.toml` at runtime; keeps the previous config if the new file is invalid.
+
+Valid keys for `/towers set`:
+
+- `win_points` — positive integer, e.g. `8`.
+- `wait.spawn`, `teams.blue.spawn`, `teams.red.spawn` — three coordinates, e.g. `100 64 0` or `100,64,0`.
+- `wait.area`, `teams.blue.cage`, `teams.red.cage` — either two corners (six coordinates), e.g. `100 60 0 120 80 20`, or a corner index (`0` or `1`) followed by three coordinates to edit only that corner, e.g. `0 100 60 0`.
+
+Anywhere a point is expected, `player.position` is replaced with the executing player's current coordinates:
+
+```text
+/towers set teams.blue.spawn player.position
+/towers set wait.area 0 player.position
+/towers set wait.area 1 player.position
+```
+
+`/towers set` accepts spaces, commas and optional brackets/parentheses around coordinates. `player.position` can only be used by a player, not from the server console.
+
+They use the permission node `prueba:command.towers`.
 
 ### Quickly testing the plugin
 
@@ -97,7 +144,7 @@ Start the local test server:
 The script:
 
 1. Downloads the Pumpkin binary (`0.3.0+26.4-26.70`) into `.pumpkin/` if missing.
-2. Generates `.pumpkin/pumpkin.toml` and enables `hot_reload = true`, offline mode, disables Bedrock and sets port `25566` (can be changed with `PUMPKIN_PORT=25567 ./run-server.sh`).
+2. Generates `.pumpkin/pumpkin.toml` and enables `hot_reload = true`, offline mode, disables Bedrock, sets port `25566` (can be changed with `PUMPKIN_PORT=25567 ./run-server.sh`) and pre-approves the plugin's data-folder permissions.
 3. Builds the plugin in release mode and copies `prueba.wasm` to `.pumpkin/plugins/`.
 4. Starts the server in `.pumpkin/` (connect to `localhost:25566`).
 
@@ -125,7 +172,11 @@ The output is written to `target/wasm32-wasip3/release/prueba.wasm`.
 .
 ├── .cargo/config.toml        # Default wasm32-wasip3 target
 ├── Cargo.toml                # Plugin crate (cdylib)
-├── src/lib.rs                # Plugin and /prueba command
+├── src/lib.rs                # Plugin lifecycle and module wiring
+├── src/cmd/mod.rs            # Commands module
+├── src/cmd/towers.rs         # /towers and /towers reload commands
+├── src/config.rs             # TOML config schema, defaults, validation and loading
+├── src/geometry.rs           # Vec3 and Cuboid helpers
 ├── run-server.sh             # Builds and starts Pumpkin locally
 ├── scripts/build-plugin.sh   # Rebuilds and copies the .wasm for hot reload
 ├── .gitignore                # Rust.gitignore + local server

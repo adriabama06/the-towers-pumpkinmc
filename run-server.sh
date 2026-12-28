@@ -46,7 +46,8 @@ if [[ ! -f "$SERVER_DIR/pumpkin.toml" ]]; then
 fi
 
 # Local development settings: hot reload, offline mode, a dedicated port
-# (to avoid clashing with another server on 25565) and Bedrock disabled.
+# (to avoid clashing with another server on 25565), Bedrock disabled and the
+# plugin's data-folder permissions pre-approved.
 python3 - "$SERVER_DIR/pumpkin.toml" "$PUMPKIN_PORT" <<'PY'
 import re
 import sys
@@ -76,6 +77,14 @@ text = set_key(text, "plugins", "hot_reload", "true")
 text = set_key(text, "networking.java", "online_mode", "false")
 text = set_key(text, "networking.java", "address", f'"0.0.0.0:{port}"')
 text = set_key(text, "networking.bedrock", "enabled", "false")
+
+# Pre-approve the plugin's own data-folder permissions for local testing.
+override_section = "plugins.overrides.prueba"
+permissions = '["fs.read.data", "fs.write.data"]'
+if f"[{override_section}]" not in text:
+    text = text.rstrip("\n") + f"\n\n[{override_section}]\nallowed_permissions = {permissions}\n"
+else:
+    text = set_key(text, override_section, "allowed_permissions", permissions)
 
 with open(path, "w", encoding="utf-8") as f:
     f.write(text)
