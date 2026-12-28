@@ -74,7 +74,7 @@ def set_key(text, section, key, value):
 
 text = set_key(text, "plugins", "hot_reload", "true")
 text = set_key(text, "networking.java", "online_mode", "false")
-text = set_key(text, "networking.java", "address", f'"127.0.0.1:{port}"')
+text = set_key(text, "networking.java", "address", f'"0.0.0.0:{port}"')
 text = set_key(text, "networking.bedrock", "enabled", "false")
 
 with open(path, "w", encoding="utf-8") as f:
