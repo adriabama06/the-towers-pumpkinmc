@@ -11,8 +11,8 @@ use crate::{geometry::Vec3, state::PluginState};
 
 use super::{
     actions::{
-        finish_game, refresh_all_scoreboards, refresh_scoreboard, reset_player_state,
-        teleport_player,
+        apply_loadout, finish_game, refresh_all_scoreboards, refresh_scoreboard,
+        reset_player_at_spawn, teleport_player,
     },
     rules::{evaluate_move, wait_spawn_target},
 };
@@ -50,7 +50,7 @@ impl EventHandler<PlayerJoinEvent> for JoinHandler {
         };
 
         if let Some(target) = wait_target {
-            teleport_player(&player, target).await;
+            reset_player_at_spawn(&player, None, target).await;
         }
 
         refresh_scoreboard(&self.state, &player);
@@ -110,7 +110,7 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
         let player: Player = data.player;
         let name = player.get_name();
 
-        let outcome = {
+        let (outcome, team) = {
             let config = self.state.config.read().expect("config lock poisoned");
 
             if !config.game.enabled {
@@ -118,8 +118,10 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
             }
 
             let mut game = self.state.game.lock().expect("game lock poisoned");
+            let team = game.team_of(&name);
+            let outcome = evaluate_move(&config, &mut game, &name, from, to);
 
-            evaluate_move(&config, &mut game, &name, from, to)
+            (outcome, team)
         };
 
         if outcome.reset_player || outcome.teleport_to.is_some() || outcome.winner.is_some() {
@@ -136,7 +138,7 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
         }
 
         if outcome.reset_player {
-            reset_player_state(&player).await;
+            apply_loadout(&player, team).await;
         }
 
         if let Some(target) = outcome.teleport_to {

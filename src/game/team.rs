@@ -28,6 +28,37 @@ impl Team {
         }
     }
 
+    /// Returns the team selected by a lobby concrete item.
+    pub fn from_lobby_item(registry_key: &str) -> Option<Self> {
+        let key = registry_key
+            .strip_prefix("minecraft:")
+            .unwrap_or(registry_key);
+
+        match key {
+            "blue_concrete" => Some(Self::Blue),
+            "red_concrete" => Some(Self::Red),
+            _ => None,
+        }
+    }
+
+    /// Hotbar slot (0-8) where this team's lobby concrete is placed.
+    ///
+    /// Hotbar slots 4 and 6 (keys 4 and 6) correspond to indices 3 and 5.
+    pub const fn lobby_slot(self) -> u8 {
+        match self {
+            Self::Blue => 3,
+            Self::Red => 5,
+        }
+    }
+
+    /// RGB color used to dye this team's leather armor.
+    pub const fn armor_color(self) -> i32 {
+        match self {
+            Self::Blue => 0x3C_44_AA,
+            Self::Red => 0xB0_2E_26,
+        }
+    }
+
     pub fn spawn(self, config: &Config) -> Vec3<f64> {
         match self {
             Self::Blue => config.teams.blue.spawn,

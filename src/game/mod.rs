@@ -6,6 +6,7 @@
 mod actions;
 mod combat;
 mod events;
+mod lobby;
 mod protection;
 mod rules;
 mod scoreboard;
@@ -24,9 +25,7 @@ use pumpkin_plugin_api::{
 
 use crate::state::PluginState;
 
-pub use actions::{refresh_all_scoreboards, teleport_player};
-pub use rules::team_spawn_target;
-pub use snapshot::MapSnapshot;
+pub use actions::{JoinOutcome, join_team, refresh_all_scoreboards};
 pub use state::GameState;
 pub use team::Team;
 
@@ -51,5 +50,6 @@ pub fn register_handlers(context: &Context, state: Arc<PluginState>) {
     );
 
     combat::register(context, &state);
+    lobby::register(context, &state);
     protection::register(context, &state);
 }

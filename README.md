@@ -2,7 +2,7 @@
 
 A from-scratch rewrite of the classic Minecraft minigame **The Towers** for modern Minecraft versions, implemented as a Rust plugin for [PumpkinMC](https://pumpkinmc.org/).
 
-> Current status: **playable core game loop**. The plugin includes TOML configuration support, team joins, lobby/arena restrictions, cage scoring, a sidebar scoreboard, automatic `game.area` snapshot/restoration on match end and a quick Pumpkin test server setup.
+> Current status: **playable core game loop**. The plugin includes TOML configuration support, team joins, lobby kits with right-click team selection, colored leather team armor, instant respawn without the death screen, lobby/arena restrictions, cage scoring, a sidebar scoreboard, automatic `game.area` snapshot/restoration on match end and a quick Pumpkin test server setup.
 
 ---
 
@@ -150,22 +150,25 @@ Anywhere a point is expected, `player.position` is replaced with the executing p
 
 While `game.enabled = true`:
 
-- Joining the server teleports the player to `wait.spawn`.
+- Joining the server teleports the player to `wait.spawn`, clears their inventory and gives them one `blue_concrete` in hotbar slot 4 and one `red_concrete` in hotbar slot 6. Players can move these items to other inventory slots freely.
 - Spawn teleports face horizontally (pitch `0`): at a team spawn the player looks away from the center of their own cage, and at `wait.spawn` the player looks toward the midpoint between the blue and red spawns.
-- Players without a team are sent back to `wait.spawn` when they leave `wait.area`.
+- Players without a team are sent back to `wait.spawn` with a fresh wait inventory when they leave `wait.area`.
+- Right-clicking with `blue_concrete` joins the blue team, and right-clicking with `red_concrete` joins the red team (same behavior as `/join blue` and `/join red`).
+- When a player joins a team, their inventory is cleared and they receive a full set of team-colored leather armor already equipped (helmet, chestplate, leggings and boots).
 - Players on a team are sent to their team spawn when they enter `wait.area`.
-- Players inside `wait.area` cannot take damage or die, and their health and hunger are kept at 100%.
+- Players inside `wait.area` cannot take damage or die, their health and hunger are kept at 100%, and they cannot drop any item (including drops from the inventory screen).
 - Players cannot damage players on their own team.
-- Players cannot leave `game.area`; leaving clears their inventory, resets health, hunger and experience, and teleports them to their team spawn (or `wait.spawn` if they are not on a team).
+- Players cannot leave `game.area`; leaving resets their inventory, health, hunger and experience, teleports them to their team spawn (or `wait.spawn` if they are not on a team) and gives them the matching loadout: team leather armor for assigned players or the wait inventory for unassigned players.
+- Dying while the game is enabled skips the death screen and immediately performs the same reset, loadout and teleport as leaving `game.area`, with no inventory drops.
 - Entering the enemy team's cage (the team's configured target cage) awards one point to the player's team and teleports them back to their team spawn. Entering the team's own cage teleports them back to their team spawn without scoring and shows `You cannot enter your own cage`. Staying inside a cage does not award extra points.
 - When the first player joins a team and no match is in progress, the plugin snapshots every block state and block entity in `game.area`.
 - While the game is enabled, players cannot place, break, interact with, or otherwise modify blocks outside `game.area`, inside `wait.area`, inside either team cage, or within `game.spawn_protection` blocks of either team spawn.
-- Players cannot change teams after joining with `/join`.
+- Players cannot change teams after joining.
 - The right-side scoreboard shows the blue and red scores and the player's team, or `Esperando...` when they have no team.
-- Reaching `win_points` broadcasts the winner in chat, restores `game.area` to its match-start snapshot, removes every non-player entity (such as dropped items) from the world, teleports everyone back to `wait.spawn`, removes everyone from their teams and resets the scores for the next match.
+- Reaching `win_points` broadcasts the winner in chat, restores `game.area` to its match-start snapshot, removes every non-player entity (such as dropped items) from the world, teleports everyone back to `wait.spawn` with the wait inventory, removes everyone from their teams and resets the scores for the next match.
 - Crash recovery using a pristine `world.thetowers.tar.gz` backup restored on startup is still a TODO.
 
-While `game.enabled = false`, all of the above restrictions, scoring and scoreboard updates are bypassed.
+While `game.enabled = false`, all of the above lobby kits, restrictions, scoring, death handling and scoreboard updates are bypassed.
 
 ### Quickly testing the plugin
 
@@ -227,9 +230,10 @@ The output is written to `target/wasm32-wasip3/release/prueba.wasm`.
 ├── src/game/rules.rs         # Pure movement, restriction, scoring and facing rules
 ├── src/game/snapshot.rs      # Map snapshot capture and restoration for game.area
 ├── src/game/scoreboard.rs    # Sidebar rendering for Java and Bedrock
-├── src/game/actions.rs       # Teleport, winner announcement and restoration actions
+├── src/game/actions.rs       # Loadouts, teleports, winner announcement and restoration actions
 ├── src/game/events.rs        # Pumpkin join, leave and move handlers
-├── src/game/combat.rs        # Wait-area protection and friendly-fire handlers
+├── src/game/lobby.rs         # Wait-area drop restrictions and concrete team selection
+├── src/game/combat.rs        # Wait-area protection, friendly-fire and instant respawn handlers
 ├── src/game/protection.rs    # Block protection event handlers
 ├── src/game/tests.rs         # Game logic tests
 ├── src/geometry.rs           # Generic Vec3<T> and Cuboid helpers

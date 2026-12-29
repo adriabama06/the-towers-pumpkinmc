@@ -41,6 +41,40 @@ fn parses_team_names_case_insensitively() {
 }
 
 #[test]
+fn maps_lobby_concrete_items_to_teams() {
+    assert_eq!(
+        Team::from_lobby_item("minecraft:blue_concrete"),
+        Some(Team::Blue)
+    );
+    assert_eq!(
+        Team::from_lobby_item("minecraft:red_concrete"),
+        Some(Team::Red)
+    );
+    assert_eq!(Team::from_lobby_item("blue_concrete"), Some(Team::Blue));
+    assert_eq!(Team::from_lobby_item("minecraft:stone"), None);
+}
+
+#[test]
+fn lobby_items_use_hotbar_slots_four_and_six() {
+    assert_eq!(Team::Blue.lobby_slot(), 3);
+    assert_eq!(Team::Red.lobby_slot(), 5);
+}
+
+#[test]
+fn team_armor_uses_vanilla_dye_colors() {
+    assert_eq!(Team::Blue.armor_color(), 0x3C_44_AA);
+    assert_eq!(Team::Red.armor_color(), 0xB0_2E_26);
+    assert_eq!(
+        Team::Blue.armor_color().to_be_bytes(),
+        [0x00, 0x3C, 0x44, 0xAA]
+    );
+    assert_eq!(
+        Team::Red.armor_color().to_be_bytes(),
+        [0x00, 0xB0, 0x2E, 0x26]
+    );
+}
+
+#[test]
 fn scores_accumulate_and_reset_clears_teams() {
     let mut state = GameState::default();
     state.join_team("alice", Team::Blue).unwrap();
@@ -90,6 +124,7 @@ fn unassigned_player_is_kept_in_wait_area() {
         outcome.teleport_to.map(|target| target.position),
         Some(config.wait.spawn)
     );
+    assert!(outcome.reset_player);
     assert_eq!(outcome.scored, None);
     assert_eq!(outcome.winner, None);
 
@@ -122,6 +157,7 @@ fn team_player_entering_wait_area_returns_to_team_spawn() {
         outcome.teleport_to,
         Some(team_spawn_target(&config, Team::Blue))
     );
+    assert!(!outcome.reset_player);
 }
 
 #[test]

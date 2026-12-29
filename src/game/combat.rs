@@ -14,7 +14,7 @@ use pumpkin_plugin_api::{
 use crate::{geometry::Vec3, state::PluginState};
 
 use super::{
-    actions::keep_wait_player_full,
+    actions::{keep_wait_player_full, respawn_player, respawn_target},
     rules::{are_teammates, is_wait_area_position},
 };
 
@@ -122,10 +122,13 @@ impl EventHandler<PlayerDeathEvent> for CombatHandler {
             return;
         };
 
-        if self.player_in_wait_area(&data.player) {
-            let _ = event.update(|event| event.cancelled = true);
-            keep_wait_player_full(&data.player).await;
-        }
+        let Some((team, target)) = respawn_target(&self.state, &data.player) else {
+            return;
+        };
+
+        // Cancelling the event skips the death screen, inventory drops and death message.
+        let _ = event.update(|event| event.cancelled = true);
+        respawn_player(&data.player, team, target).await;
     }
 }
 
@@ -134,6 +137,11 @@ impl EventHandler<FoodLevelChangeEvent> for CombatHandler {
         let Ok(data) = event.get() else {
             return;
         };
+
+        // Allow our own resets to restore full hunger; only block hunger loss.
+        if data.food_level >= 20 {
+            return;
+        }
 
         if let Some(player) = find_player_by_entity_id(&server, data.entity_id) {
             if self.player_in_wait_area(&player) {

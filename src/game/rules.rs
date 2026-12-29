@@ -16,7 +16,7 @@ pub struct MoveOutcome {
     pub scored: Option<Team>,
     /// Team that won the game, which resets the match and teleports everyone.
     pub winner: Option<Team>,
-    /// Whether the moving player left `game.area` and their progress must be reset.
+    /// Whether the moving player must be reset and receive a fresh loadout.
     pub reset_player: bool,
     /// Optional system message to send to the moving player.
     pub message: Option<&'static str>,
@@ -154,6 +154,7 @@ pub fn evaluate_move(
         if !config.wait.area.contains(to) {
             return MoveOutcome {
                 teleport_to: Some(wait_spawn_target(config)),
+                reset_player: true,
                 ..MoveOutcome::default()
             };
         }

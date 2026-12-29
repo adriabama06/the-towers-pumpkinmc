@@ -1,26 +1,65 @@
-//! Server-side actions: teleports, scoreboard refreshes and winner handling.
+//! Server-side actions: teleports, loadouts, scoreboard refreshes and winner handling.
 
 use std::collections::BTreeSet;
 
-use pumpkin_plugin_api::{Player, Server, TextComponent};
+use pumpkin_plugin_api::{
+    ItemStack, ItemStackExt, Player, Server, TextComponent, data_components::DataComponent,
+    world::EquipmentSlot,
+};
 use tracing::{error, info};
 
 use crate::state::PluginState;
 
 use super::{
-    rules::{TeleportTarget, wait_spawn_target},
+    rules::{TeleportTarget, team_spawn_target, wait_spawn_target},
     scoreboard::refresh_player_scoreboard,
     snapshot::MapSnapshot,
     team::Team,
 };
 
-/// Clears the player's inventory and resets health, hunger and experience.
+/// Result of asking to join a team.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinOutcome {
+    Joined,
+    AlreadyOnTeam(Team),
+}
+
+/// Reasons a player cannot join a team right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JoinError {
+    Disabled,
+    RestoringMap,
+    TeamChangeNotAllowed(Team),
+    SnapshotFailed(String),
+}
+
+impl JoinError {
+    pub fn message(&self) -> String {
+        match self {
+            Self::Disabled => "The game is currently disabled.".to_string(),
+            Self::RestoringMap => "The map is being restored. Try again in a moment.".to_string(),
+            Self::TeamChangeNotAllowed(team) => format!(
+                "You are already on the {} team and cannot change teams.",
+                team.display_name()
+            ),
+            Self::SnapshotFailed(err) => format!("Failed to snapshot game.area: {err}"),
+        }
+    }
+}
+
+/// Clears the player's inventory, equipment and status, restoring full health and hunger.
 pub async fn reset_player_state(player: &Player) {
+    // Clear equipped items first so tracking players receive the equipment update too.
+    if let Some(living) = player.as_entity().as_living() {
+        living.clear_equipment();
+    }
+
     let inventory = player.get_inventory();
     inventory.clear_all().await;
     inventory.set_cursor_item(None).await;
 
     player.set_health(player.get_max_health());
+    player.set_absorption(0.0);
     player.set_food_level(20).await;
     player.set_saturation(20.0);
     player.set_exhaustion(0.0);
@@ -28,6 +67,188 @@ pub async fn reset_player_state(player: &Player) {
     player.set_experience_progress(0.0).await;
     player.set_experience_points(0).await;
     player.send_health();
+}
+
+async fn dyed_leather_piece(item: &str, color: i32) -> ItemStack {
+    let stack = ItemStack::of(item, 1);
+    stack
+        .set_component(DataComponent::DyedColor, color.to_be_bytes().to_vec())
+        .await;
+    stack
+}
+
+/// Clears the player and equips one dyed leather piece in every armor slot.
+pub async fn apply_team_loadout(player: &Player, team: Team) {
+    reset_player_state(player).await;
+
+    let color = team.armor_color();
+    let boots = dyed_leather_piece("leather_boots", color).await;
+    let leggings = dyed_leather_piece("leather_leggings", color).await;
+    let chestplate = dyed_leather_piece("leather_chestplate", color).await;
+    let helmet = dyed_leather_piece("leather_helmet", color).await;
+
+    // The API order for armor contents is [boots, leggings, chestplate, helmet].
+    let inventory = player.get_inventory();
+    inventory
+        .set_armor_contents(vec![
+            Some(boots),
+            Some(leggings),
+            Some(chestplate),
+            Some(helmet),
+        ])
+        .await;
+
+    // Also broadcast the equipment (and apply armor modifiers) to nearby players.
+    if let Some(living) = player.as_entity().as_living() {
+        for (slot, item) in [
+            (EquipmentSlot::Feet, inventory.get_boots()),
+            (EquipmentSlot::Legs, inventory.get_leggings()),
+            (EquipmentSlot::Chest, inventory.get_chestplate()),
+            (EquipmentSlot::Head, inventory.get_helmet()),
+        ] {
+            if let Some(item) = item {
+                living.set_equipment(slot, Some(item)).await;
+            }
+        }
+    }
+}
+
+/// Clears the player and gives the lobby team selection items in hotbar slots 4 and 6.
+pub async fn apply_wait_loadout(player: &Player) {
+    reset_player_state(player).await;
+
+    // Blue goes in hotbar slot 4 and red in slot 6; players are free to move them later.
+    player
+        .set_inventory_item(
+            Team::Blue.lobby_slot(),
+            Some(ItemStack::of("blue_concrete", 1)),
+        )
+        .await;
+    player
+        .set_inventory_item(
+            Team::Red.lobby_slot(),
+            Some(ItemStack::of("red_concrete", 1)),
+        )
+        .await;
+}
+
+/// Applies the wait-area kit for unassigned players or team armor for assigned players.
+pub async fn apply_loadout(player: &Player, team: Option<Team>) {
+    match team {
+        Some(team) => apply_team_loadout(player, team).await,
+        None => apply_wait_loadout(player).await,
+    }
+}
+
+/// Clears, resets, equips the matching loadout and teleports the player to `target`.
+pub async fn reset_player_at_spawn(player: &Player, team: Option<Team>, target: TeleportTarget) {
+    apply_loadout(player, team).await;
+    teleport_player(player, target).await;
+}
+
+/// Joins a team and prepares the player, snapshotting the map on the first join.
+pub async fn join_team(
+    state: &PluginState,
+    server: &Server,
+    player: &Player,
+    team: Team,
+) -> Result<JoinOutcome, JoinError> {
+    let (target, game_area) = {
+        let config = state.config.read().expect("config lock poisoned");
+
+        if !config.game.enabled {
+            return Err(JoinError::Disabled);
+        }
+
+        (team_spawn_target(&config, team), config.game.area)
+    };
+
+    let player_name = player.get_name();
+    let world = player.get_world();
+
+    let join_result = {
+        let mut game = state.game.lock().expect("game lock poisoned");
+
+        if game.is_restoring_map() {
+            return Err(JoinError::RestoringMap);
+        }
+
+        match game.join_team(&player_name, team) {
+            Ok(()) => {
+                // The first team join of a match captures the original state of game.area.
+                if !game.has_map_snapshot() {
+                    match MapSnapshot::capture(&world, game_area) {
+                        Ok(snapshot) => {
+                            info!(
+                                "Saved game.area snapshot: {} blocks, {} block entities",
+                                snapshot.block_count(),
+                                snapshot.block_entity_count()
+                            );
+
+                            game.set_map_snapshot(snapshot);
+                        }
+
+                        Err(err) => {
+                            game.remove_player(&player_name);
+
+                            error!("Failed to snapshot game.area for the new match: {err}");
+
+                            return Err(JoinError::SnapshotFailed(err));
+                        }
+                    }
+                }
+
+                Ok(JoinOutcome::Joined)
+            }
+
+            Err(current_team) if current_team == team => {
+                Ok(JoinOutcome::AlreadyOnTeam(current_team))
+            }
+
+            Err(current_team) => Err(JoinError::TeamChangeNotAllowed(current_team)),
+        }
+    }?;
+
+    if join_result == JoinOutcome::Joined {
+        reset_player_at_spawn(player, Some(team), target).await;
+        refresh_all_scoreboards(state, server);
+    }
+
+    Ok(join_result)
+}
+
+/// Computes the current team and spawn for a player respawning after death.
+///
+/// Returns `None` while the game is disabled so vanilla death handling stays untouched.
+pub fn respawn_target(
+    state: &PluginState,
+    player: &Player,
+) -> Option<(Option<Team>, TeleportTarget)> {
+    let config = state.config.read().expect("config lock poisoned");
+
+    if !config.game.enabled {
+        return None;
+    }
+
+    let team = {
+        let game = state.game.lock().expect("game lock poisoned");
+
+        game.team_of(&player.get_name())
+    };
+
+    let target = match team {
+        Some(team) => team_spawn_target(&config, team),
+        None => wait_spawn_target(&config),
+    };
+
+    Some((team, target))
+}
+
+/// Respawns the player immediately with the same cleanup/teleport/equip flow as leaving
+/// `game.area`.
+pub async fn respawn_player(player: &Player, team: Option<Team>, target: TeleportTarget) {
+    player.respawn().await;
+    reset_player_at_spawn(player, team, target).await;
 }
 
 /// Keeps a waiting-area player at full health, food and saturation.
@@ -190,9 +411,9 @@ pub async fn finish_game(state: &PluginState, server: &Server, winner: Team) {
         wait_spawn_target(&config)
     };
 
-    // Move everyone out of the arena before restoring blocks.
+    // Move everyone out of the arena and restore the lobby kit before restoring blocks.
     for player in server.get_all_players() {
-        teleport_player(&player, wait_target).await;
+        reset_player_at_spawn(&player, None, wait_target).await;
     }
 
     if let Some(snapshot) = snapshot {
