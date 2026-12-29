@@ -37,6 +37,18 @@ impl GameState {
         self.teams.remove(player_name);
     }
 
+    /// Returns whether any player is currently assigned to a team.
+    pub fn has_team_players(&self) -> bool {
+        !self.teams.is_empty()
+    }
+
+    /// Returns whether the match must reset because no player remains on either team.
+    pub fn should_reset_without_team_players(&self) -> bool {
+        !self.has_team_players()
+            && !self.restoring_map
+            && (self.map_snapshot.is_some() || self.scores != Scores::default())
+    }
+
     pub const fn scores(&self) -> Scores {
         self.scores
     }

@@ -25,7 +25,7 @@ use pumpkin_plugin_api::{
 
 use crate::state::PluginState;
 
-pub use actions::{JoinOutcome, join_team, refresh_all_scoreboards};
+pub use actions::{JoinOutcome, join_team, refresh_all_scoreboards, save_game_area_snapshot};
 pub use state::GameState;
 pub use team::Team;
 

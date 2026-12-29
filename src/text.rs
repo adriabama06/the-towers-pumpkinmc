@@ -52,6 +52,8 @@ missing_value = "&cMissing or invalid value."
 player_position_only = "&cplayer.position can only be used by a player."
 updated = "&aUpdated {key} = {value}"
 update_failed = "&cFailed to update configuration: {error}"
+saved = "&aSaved game.area snapshot: {blocks} blocks, {entities} block entities."
+save_failed = "&cFailed to save game.area snapshot: {error}"
 config_reloaded = "&aConfiguration and texts reloaded:"
 reload_failed = "&cFailed to reload configuration or texts: {error}"
 
@@ -109,6 +111,8 @@ pub struct Messages {
     pub player_position_only: String,
     pub updated: String,
     pub update_failed: String,
+    pub saved: String,
+    pub save_failed: String,
     pub config_reloaded: String,
     pub reload_failed: String,
 }
@@ -160,6 +164,8 @@ impl Default for Messages {
             player_position_only: "&cplayer.position can only be used by a player.".into(),
             updated: "&aUpdated {key} = {value}".into(),
             update_failed: "&cFailed to update configuration: {error}".into(),
+            saved: "&aSaved game.area snapshot: {blocks} blocks, {entities} block entities.".into(),
+            save_failed: "&cFailed to save game.area snapshot: {error}".into(),
             config_reloaded: "&aConfiguration and texts reloaded:".into(),
             reload_failed: "&cFailed to reload configuration or texts: {error}".into(),
         }

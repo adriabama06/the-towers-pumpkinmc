@@ -4,6 +4,7 @@ use super::{
         is_wait_area_position, team_spawn_target, wait_spawn_target,
     },
     scoreboard::scoreboard_lines,
+    snapshot::MapSnapshot,
     state::GameState,
     team::{Scores, Team},
 };
@@ -432,6 +433,32 @@ fn detects_players_on_the_same_team() {
     assert!(are_teammates(&state, "alice", "bob"));
     assert!(!are_teammates(&state, "alice", "carol"));
     assert!(!are_teammates(&state, "alice", "dave"));
+}
+
+#[test]
+fn empty_teams_trigger_match_reset_only_while_a_match_is_active() {
+    let config = test_config();
+    let mut state = GameState::default();
+
+    assert!(!state.should_reset_without_team_players());
+
+    state.join_team("alice", Team::Blue).unwrap();
+    state.join_team("bob", Team::Red).unwrap();
+    state.add_point(Team::Blue);
+    state.set_map_snapshot(MapSnapshot::synthetic(config.game.area));
+
+    assert!(!state.should_reset_without_team_players());
+
+    state.remove_player("alice");
+    assert!(!state.should_reset_without_team_players());
+    assert!(state.has_team_players());
+
+    state.remove_player("bob");
+    assert!(!state.has_team_players());
+    assert!(state.should_reset_without_team_players());
+
+    state.set_restoring_map(true);
+    assert!(!state.should_reset_without_team_players());
 }
 
 #[test]

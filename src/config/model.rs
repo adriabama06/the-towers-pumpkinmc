@@ -20,7 +20,7 @@ win_points = 8
 # Set to false while editing the world so nothing is restricted.
 enabled = false
 # Cuboid players must stay inside and can modify while the game is enabled.
-# Everything in this area is snapshotted when a match starts and restored when a team wins.
+# Its saved snapshot is restored when a match starts and when the match resets.
 area = [[-150, 0, -150], [150, 120, 150]]
 # Radius in blocks around both team spawns where blocks cannot be modified.
 # The waiting spawn is already protected by wait.area. Set to 0 to disable.

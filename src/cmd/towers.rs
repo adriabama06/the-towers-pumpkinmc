@@ -26,6 +26,10 @@ pub fn command(state: Arc<PluginState>) -> Command {
         state: Arc::clone(&state),
     });
 
+    let save = CommandNode::literal("save").execute(TowersSaveCommand {
+        state: Arc::clone(&state),
+    });
+
     let set = CommandNode::literal("set").then(
         CommandNode::argument("key", &ArgumentType::String(StringType::SingleWord)).then(
             CommandNode::argument("value", &ArgumentType::String(StringType::Greedy)).execute(
@@ -42,6 +46,7 @@ pub fn command(state: Arc<PluginState>) -> Command {
         })
         .then(config_node)
         .then(reload)
+        .then(save)
         .then(set)
 }
 
@@ -189,6 +194,63 @@ impl CommandHandler for TowersSetCommand {
 
                 let message =
                     texts.format_message(&texts.messages.update_failed, &[("error", &err)]);
+                Err(CommandError::CommandFailed(text::component(&message)))
+            }
+        }
+    }
+}
+
+struct TowersSaveCommand {
+    state: Arc<PluginState>,
+}
+
+impl CommandHandler for TowersSaveCommand {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        server: Server,
+        _args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        let texts = self
+            .state
+            .texts
+            .read()
+            .expect("texts lock poisoned")
+            .clone();
+
+        let world = match sender.as_player() {
+            Some(player) => Some(player.get_world()),
+            None => server.get_all_worlds().into_iter().next(),
+        };
+
+        let Some(world) = world else {
+            let error = "no world is available";
+            error!("Failed to save game.area snapshot: {error}");
+
+            let message = texts.format_message(&texts.messages.save_failed, &[("error", error)]);
+            return Err(CommandError::CommandFailed(text::component(&message)));
+        };
+
+        match crate::game::save_game_area_snapshot(&self.state, &world) {
+            Ok(report) => {
+                let blocks = report.blocks.to_string();
+                let entities = report.block_entities.to_string();
+
+                info!("Saved game.area snapshot: {blocks} blocks, {entities} block entities");
+
+                let message = texts.format_message(
+                    &texts.messages.saved,
+                    &[("blocks", &blocks), ("entities", &entities)],
+                );
+                sender.send_message(text::component(&message));
+
+                Ok(1)
+            }
+
+            Err(err) => {
+                error!("Failed to save game.area snapshot: {err}");
+
+                let message = texts.format_message(&texts.messages.save_failed, &[("error", &err)]);
                 Err(CommandError::CommandFailed(text::component(&message)))
             }
         }

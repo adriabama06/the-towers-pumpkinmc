@@ -87,7 +87,7 @@ win_points = 8
 # Set to false while editing the world so nothing is restricted.
 enabled = false
 # Cuboid players must stay inside and can modify while the game is enabled.
-# Everything in this area is snapshotted when a match starts and restored when a team wins.
+# Its saved snapshot is restored when a match starts and when the match resets.
 area = [[-150, 0, -150], [150, 120, 150]]
 # Radius in blocks around both team spawns where blocks cannot be modified.
 # The waiting spawn is already protected by wait.area. Set to 0 to disable spawn protection.
@@ -156,6 +156,8 @@ missing_value = "&cMissing or invalid value."
 player_position_only = "&cplayer.position can only be used by a player."
 updated = "&aUpdated {key} = {value}"
 update_failed = "&cFailed to update configuration: {error}"
+saved = "&aSaved game.area snapshot: {blocks} blocks, {entities} block entities."
+save_failed = "&cFailed to save game.area snapshot: {error}"
 config_reloaded = "&aConfiguration and texts reloaded:"
 reload_failed = "&cFailed to reload configuration or texts: {error}"
 ```
@@ -164,7 +166,7 @@ reload_failed = "&cFailed to reload configuration or texts: {error}"
 - `messages.prefix` is prepended to every plugin chat message and defaults to `&6[The Towers]&r `.
 - `scoreboard.title`, `scoreboard.waiting` and `scoreboard.lines` customize the sidebar. The title and lines support Minecraft color/style codes with `&` or `§`; the lines support `{blue}`, `{red}` and `{team}` placeholders (`{team}` falls back to `scoreboard.waiting` when the player has no team) and at most 15 lines.
 - All messages are in English and support Minecraft color/style codes with either `&` or `§` (`&0`-`&f`, `&l`, `&o`, `&n`, `&m`, `&k`, `&r`, and `&x&R&R&G&G&B&B` hex colors).
-- Placeholders such as `{team}`, `{player}`, `{blue}`, `{red}`, `{version}`, `{key}`, `{value}` and `{error}` are replaced at runtime.
+- Placeholders such as `{team}`, `{player}`, `{blue}`, `{red}`, `{version}`, `{key}`, `{value}`, `{blocks}`, `{entities}` and `{error}` are replaced at runtime.
 - Unknown fields are rejected; missing fields fall back to the built-in defaults.
 
 ### Commands
@@ -174,6 +176,7 @@ reload_failed = "&cFailed to reload configuration or texts: {error}"
 - `/towers config`: shows the currently loaded configuration, one entry per line.
 - `/towers set <key> <value>`: updates a value in `config.toml`, validates it, saves the file and applies it immediately. Comments in the file are preserved.
 - `/towers reload`: reloads `config.toml` and `text.toml` at runtime; keeps the previous files if either one is invalid.
+- `/towers save`: captures the current `game.area` and saves it to `plugins/data/thetowers/game_area.snapshot`, replacing any previous save.
 
 Valid keys for `/towers set`:
 
@@ -211,12 +214,13 @@ While `game.enabled = true`:
 - Players cannot leave `game.area`; leaving resets their inventory, health, hunger and experience, teleports them to their team spawn (or `wait.spawn` if they are not on a team) and gives them the matching loadout: team leather armor for assigned players or the wait inventory for unassigned players.
 - Dying while the game is enabled skips the death screen and immediately performs the same reset, loadout and teleport as leaving `game.area`, with no inventory drops.
 - Entering the enemy team's cage (the team's configured target cage) awards one point to the player's team and teleports them back to their team spawn. The scorer receives a personal message and other players receive a broadcast with the updated score. Entering the team's own cage teleports them back to their team spawn without scoring and shows `You cannot enter your own cage`. Staying inside a cage does not award extra points.
-- When the first player joins a team and no match is in progress, the plugin snapshots every block state and block entity in `game.area`.
+- When the first player joins a team and no match is in progress, the plugin loads `game_area.snapshot` from its data folder and restores `game.area` from it. If no snapshot file exists yet, the current block states and block entities in `game.area` are captured and saved to that file first. `/towers save` updates that file while the game is disabled or between matches.
 - While the game is enabled, players cannot place, break, interact with, or otherwise modify blocks outside `game.area`, inside `wait.area`, inside either team cage, or within `game.spawn_protection` blocks of either team spawn.
 - Players cannot change teams after joining.
 - The right-side scoreboard shows the configured title and lines (by default the blue and red scores and the player's team, or `Not on a team` when they have no team).
-- Reaching `win_points` broadcasts the winner and final score in chat, restores `game.area` to its match-start snapshot, removes every non-player entity (such as dropped items) from the world, teleports everyone back to `wait.spawn` with the wait inventory, removes everyone from their teams and resets the scores for the next match.
-- Crash recovery using a pristine `world.thetowers.tar.gz` backup restored on startup is still a TODO.
+- Reaching `win_points` broadcasts the winner and final score in chat, restores `game.area` to its saved snapshot, removes every non-player entity (such as dropped items) from the world, teleports everyone back to `wait.spawn` with the wait inventory, removes everyone from their teams and resets the scores for the next match.
+- If no player remains on either team, the match resets automatically: `game.area` is restored from its saved snapshot and scores and teams are cleared for the next match.
+- The saved `game_area.snapshot` survives server stops and crashes, so the next match start restores `game.area` from the file created with `/towers save` (or the snapshot created automatically on the first match).
 
 While `game.enabled = false`, all of the above lobby kits, restrictions, scoring, death handling and scoreboard updates are bypassed.
 

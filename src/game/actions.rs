@@ -3,11 +3,14 @@
 use std::collections::BTreeSet;
 
 use pumpkin_plugin_api::{
-    ItemStack, ItemStackExt, Player, Server, data_components::DataComponent, world::EquipmentSlot,
+    ItemStack, ItemStackExt, Player, Server,
+    data_components::DataComponent,
+    world::{EquipmentSlot, World},
 };
 use tracing::{error, info};
 
 use crate::{
+    geometry::Cuboid,
     state::PluginState,
     text::{self, Texts},
 };
@@ -15,9 +18,16 @@ use crate::{
 use super::{
     rules::{TeleportTarget, team_spawn_target, wait_spawn_target},
     scoreboard::refresh_player_scoreboard,
-    snapshot::MapSnapshot,
+    snapshot::{MapSnapshot, load_snapshot_file, save_snapshot_file},
     team::{Scores, Team},
 };
+
+/// Summary of a snapshot captured with `/towers save`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedSnapshot {
+    pub blocks: usize,
+    pub block_entities: usize,
+}
 
 /// Result of asking to join a team.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,7 +170,91 @@ pub async fn reset_player_at_spawn(
     teleport_player(player, target).await;
 }
 
-/// Joins a team and prepares the player, snapshotting the map on the first join.
+/// Captures the current `game.area` and overwrites the saved snapshot file.
+///
+/// When a match is in progress, its in-memory snapshot is updated as well so the final
+/// restore uses the newly saved area.
+pub fn save_game_area_snapshot(
+    state: &PluginState,
+    world: &World,
+) -> Result<SavedSnapshot, String> {
+    let area = {
+        let config = state.config.read().expect("config lock poisoned");
+
+        config.game.area
+    };
+
+    let mut game = state.game.lock().expect("game lock poisoned");
+
+    if game.is_restoring_map() {
+        return Err("the map is being restored".into());
+    }
+
+    let snapshot = MapSnapshot::capture(world, area)?;
+    let report = SavedSnapshot {
+        blocks: snapshot.block_count(),
+        block_entities: snapshot.block_entity_count(),
+    };
+
+    save_snapshot_file(&state.data_folder, &snapshot)?;
+
+    if game.has_map_snapshot() {
+        game.set_map_snapshot(snapshot);
+    }
+
+    Ok(report)
+}
+
+/// Loads the persisted snapshot for a new match, restoring the world from it.
+///
+/// If no snapshot file exists yet, the current state of `game_area` is captured and
+/// written to the plugin data folder so future matches can restore it.
+async fn prepare_match_snapshot(
+    state: &PluginState,
+    server: &Server,
+    world: &World,
+    game_area: Cuboid,
+) -> Result<MapSnapshot, String> {
+    match load_snapshot_file(&state.data_folder)? {
+        Some(snapshot) => {
+            if snapshot.area() != game_area {
+                return Err(format!(
+                    "saved snapshot area {}..{} does not match configured game.area {}..{}; run /towers save first",
+                    snapshot.area().min,
+                    snapshot.area().max,
+                    game_area.min,
+                    game_area.max
+                ));
+            }
+
+            info!(
+                "Loaded saved game.area snapshot: {} blocks, {} block entities",
+                snapshot.block_count(),
+                snapshot.block_entity_count()
+            );
+
+            restore_snapshot(&snapshot, server).await?;
+
+            Ok(snapshot)
+        }
+
+        None => {
+            let snapshot = MapSnapshot::capture(world, game_area)?;
+
+            save_snapshot_file(&state.data_folder, &snapshot)?;
+
+            info!(
+                "Created saved game.area snapshot: {} blocks, {} block entities",
+                snapshot.block_count(),
+                snapshot.block_entity_count()
+            );
+
+            Ok(snapshot)
+        }
+    }
+}
+
+/// Joins a team and prepares the player, loading or creating the map snapshot on the first join.
 pub async fn join_team(
     state: &PluginState,
     server: &Server,
@@ -180,47 +274,77 @@ pub async fn join_team(
     let player_name = player.get_name();
     let world = player.get_world();
 
-    let join_result = {
+    let prepare_snapshot = {
         let mut game = state.game.lock().expect("game lock poisoned");
 
         if game.is_restoring_map() {
             return Err(JoinError::RestoringMap);
         }
 
-        match game.join_team(&player_name, team) {
-            Ok(()) => {
-                // The first team join of a match captures the original state of game.area.
-                if !game.has_map_snapshot() {
-                    match MapSnapshot::capture(&world, game_area) {
-                        Ok(snapshot) => {
-                            info!(
-                                "Saved game.area snapshot: {} blocks, {} block entities",
-                                snapshot.block_count(),
-                                snapshot.block_entity_count()
-                            );
-
-                            game.set_map_snapshot(snapshot);
-                        }
-
-                        Err(err) => {
-                            game.remove_player(&player_name);
-
-                            error!("Failed to snapshot game.area for the new match: {err}");
-
-                            return Err(JoinError::SnapshotFailed(err));
-                        }
-                    }
-                }
-
-                Ok(JoinOutcome::Joined)
+        match game.team_of(&player_name) {
+            Some(current_team) if current_team == team => {
+                return Ok(JoinOutcome::AlreadyOnTeam(current_team));
             }
 
+            Some(current_team) => {
+                return Err(JoinError::TeamChangeNotAllowed(current_team));
+            }
+
+            None => {}
+        }
+
+        if game.has_map_snapshot() {
+            false
+        } else {
+            // Reserve snapshot preparation so another join cannot start a second one.
+            game.set_restoring_map(true);
+            true
+        }
+    };
+
+    let prepared_snapshot = if prepare_snapshot {
+        match prepare_match_snapshot(state, server, &world, game_area).await {
+            Ok(snapshot) => Some(snapshot),
+
+            Err(err) => {
+                state
+                    .game
+                    .lock()
+                    .expect("game lock poisoned")
+                    .set_restoring_map(false);
+                error!("Failed to prepare game.area snapshot for the new match: {err}");
+
+                return Err(JoinError::SnapshotFailed(err));
+            }
+        }
+    } else {
+        None
+    };
+
+    let join_result = {
+        let mut game = state.game.lock().expect("game lock poisoned");
+
+        if !prepare_snapshot && game.is_restoring_map() {
+            return Err(JoinError::RestoringMap);
+        }
+
+        if let Some(snapshot) = prepared_snapshot {
+            game.set_map_snapshot(snapshot);
+        }
+
+        let result = match game.join_team(&player_name, team) {
+            Ok(()) => Ok(JoinOutcome::Joined),
             Err(current_team) if current_team == team => {
                 Ok(JoinOutcome::AlreadyOnTeam(current_team))
             }
-
             Err(current_team) => Err(JoinError::TeamChangeNotAllowed(current_team)),
+        };
+
+        if prepare_snapshot {
+            game.set_restoring_map(false);
         }
+
+        result
     }?;
 
     if join_result == JoinOutcome::Joined {
@@ -369,7 +493,7 @@ pub async fn teleport_player(player: &Player, target: TeleportTarget) {
 }
 
 /// Restores a saved snapshot into its world and removes non-player entities.
-pub async fn restore_snapshot(snapshot: &MapSnapshot, server: &Server) {
+pub async fn restore_snapshot(snapshot: &MapSnapshot, server: &Server) -> Result<(), String> {
     let world = server.get_world_by_name(snapshot.world_name()).or_else(|| {
         server
             .get_all_players()
@@ -377,42 +501,36 @@ pub async fn restore_snapshot(snapshot: &MapSnapshot, server: &Server) {
             .map(|player| player.get_world())
     });
 
-    let Some(world) = world else {
-        error!(
-            "Failed to restore game.area: world '{}' is not available",
-            snapshot.world_name()
-        );
-        return;
-    };
+    let world =
+        world.ok_or_else(|| format!("world '{}' is not available", snapshot.world_name()))?;
 
-    match snapshot.restore(&world).await {
-        Ok(report) => {
-            info!(
-                "Restored game.area from snapshot: {} changed blocks, {} block entities restored",
-                report.changed_blocks, report.restored_block_entities
-            );
+    let report = snapshot.restore(&world).await?;
 
-            let player_ids: BTreeSet<u32> = server
-                .get_all_players()
-                .into_iter()
-                .map(|player| player.as_entity().get_id())
-                .collect();
-            let mut removed_entities = 0;
+    info!(
+        "Restored game.area from snapshot: {} changed blocks, {} block entities restored",
+        report.changed_blocks, report.restored_block_entities
+    );
 
-            for entity in world.get_entities() {
-                if !player_ids.contains(&entity.get_id()) {
-                    entity.remove();
-                    removed_entities += 1;
-                }
-            }
+    let player_ids: BTreeSet<u32> = server
+        .get_all_players()
+        .into_iter()
+        .map(|player| player.as_entity().get_id())
+        .collect();
+    let mut removed_entities = 0;
 
-            info!(
-                "Removed {removed_entities} non-player entities from world '{}' while restoring game.area",
-                snapshot.world_name()
-            );
+    for entity in world.get_entities() {
+        if !player_ids.contains(&entity.get_id()) {
+            entity.remove();
+            removed_entities += 1;
         }
-        Err(err) => error!("Failed to restore game.area from snapshot: {err}"),
     }
+
+    info!(
+        "Removed {removed_entities} non-player entities from world '{}' while restoring game.area",
+        snapshot.world_name()
+    );
+
+    Ok(())
 }
 
 /// Sends the score notification to the scoring player and the other online players.
@@ -490,7 +608,46 @@ pub async fn finish_game(state: &PluginState, server: &Server, winner: Team, fin
     }
 
     if let Some(snapshot) = snapshot {
-        restore_snapshot(&snapshot, server).await;
+        if let Err(err) = restore_snapshot(&snapshot, server).await {
+            error!("Failed to restore game.area from snapshot: {err}");
+        }
+
+        state
+            .game
+            .lock()
+            .expect("game lock poisoned")
+            .set_restoring_map(false);
+    }
+
+    refresh_all_scoreboards(state, server);
+}
+
+/// Resets the match when no player remains on either team, restoring `game.area`.
+pub async fn reset_if_no_team_players(state: &PluginState, server: &Server) {
+    let snapshot = {
+        let mut game = state.game.lock().expect("game lock poisoned");
+
+        if !game.should_reset_without_team_players() {
+            return;
+        }
+
+        let snapshot = game.take_map_snapshot();
+
+        if snapshot.is_some() {
+            game.set_restoring_map(true);
+        }
+
+        game.reset();
+
+        snapshot
+    };
+
+    info!("No players remain on either team; resetting the match");
+
+    if let Some(snapshot) = snapshot {
+        if let Err(err) = restore_snapshot(&snapshot, server).await {
+            error!("Failed to restore game.area while resetting the match: {err}");
+        }
 
         state
             .game

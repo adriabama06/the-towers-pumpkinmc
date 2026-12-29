@@ -12,7 +12,7 @@ use crate::{geometry::Vec3, state::PluginState};
 use super::{
     actions::{
         announce_score, apply_loadout, finish_game, refresh_all_scoreboards, refresh_scoreboard,
-        reset_player_at_spawn, teleport_player,
+        reset_if_no_team_players, reset_player_at_spawn, teleport_player,
     },
     rules::{MoveMessage, evaluate_move, wait_spawn_target},
 };
@@ -78,7 +78,7 @@ impl LeaveHandler {
 }
 
 impl EventHandler<PlayerLeaveEvent> for LeaveHandler {
-    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
         let Ok(data) = event.get() else {
             return;
         };
@@ -90,6 +90,8 @@ impl EventHandler<PlayerLeaveEvent> for LeaveHandler {
             .lock()
             .expect("game lock poisoned")
             .remove_player(&name);
+
+        reset_if_no_team_players(&self.state, &server).await;
     }
 }
 
