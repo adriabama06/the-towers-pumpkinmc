@@ -66,6 +66,9 @@ impl Plugin for PruebaPlugin {
     }
 
     async fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
+        // TODO: Crash recovery. Keep a pristine archive such as `world.thetowers.tar.gz`
+        // and restore it on startup before loading the world, because a crash or power loss
+        // prevents cleanup handlers from running.
         info!("Prueba plugin unloaded.");
 
         Ok(())

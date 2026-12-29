@@ -3,14 +3,17 @@
 use std::sync::Arc;
 
 use pumpkin_plugin_api::{
-    Player, Server,
+    Player, Server, TextComponent,
     events::{EventHandler, EventRef, PlayerJoinEvent, PlayerLeaveEvent, PlayerMoveEvent},
 };
 
 use crate::{geometry::Vec3, state::PluginState};
 
 use super::{
-    actions::{finish_game, refresh_all_scoreboards, refresh_scoreboard, teleport_player},
+    actions::{
+        finish_game, refresh_all_scoreboards, refresh_scoreboard, reset_player_state,
+        teleport_player,
+    },
     rules::{evaluate_move, wait_spawn_target},
 };
 
@@ -43,7 +46,7 @@ impl EventHandler<PlayerJoinEvent> for JoinHandler {
         let wait_target = {
             let config = self.state.config.read().expect("config lock poisoned");
 
-            config.game_enabled.then(|| wait_spawn_target(&config))
+            config.game.enabled.then(|| wait_spawn_target(&config))
         };
 
         if let Some(target) = wait_target {
@@ -98,19 +101,19 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
             return;
         };
 
-        let from = Vec3::new(
+        let from = Vec3::<f64>::new(
             data.from_position.0,
             data.from_position.1,
             data.from_position.2,
         );
-        let to = Vec3::new(data.to_position.0, data.to_position.1, data.to_position.2);
+        let to = Vec3::<f64>::new(data.to_position.0, data.to_position.1, data.to_position.2);
         let player: Player = data.player;
         let name = player.get_name();
 
         let outcome = {
             let config = self.state.config.read().expect("config lock poisoned");
 
-            if !config.game_enabled {
+            if !config.game.enabled {
                 return;
             }
 
@@ -119,7 +122,7 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
             evaluate_move(&config, &mut game, &name, from, to)
         };
 
-        if outcome.teleport_to.is_some() || outcome.winner.is_some() {
+        if outcome.reset_player || outcome.teleport_to.is_some() || outcome.winner.is_some() {
             let _ = event.update(|event| event.cancelled = true);
         }
 
@@ -132,8 +135,16 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
             refresh_all_scoreboards(&self.state, &server);
         }
 
+        if outcome.reset_player {
+            reset_player_state(&player).await;
+        }
+
         if let Some(target) = outcome.teleport_to {
             teleport_player(&player, target).await;
+        }
+
+        if let Some(message) = outcome.message {
+            player.send_system_message(TextComponent::text(message), false);
         }
     }
 }

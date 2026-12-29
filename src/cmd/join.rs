@@ -11,9 +11,10 @@ use pumpkin_plugin_api::{
     commands::CommandHandler,
     text::TextComponent,
 };
+use tracing::{error, info};
 
 use crate::{
-    game::{Team, team_spawn_target, teleport_player},
+    game::{MapSnapshot, Team, team_spawn_target, teleport_player},
     state::PluginState,
 };
 
@@ -60,26 +61,63 @@ impl CommandHandler for JoinCommand {
             )));
         };
 
-        let target = {
+        let (target, game_area) = {
             let config = self.state.config.read().expect("config lock poisoned");
 
-            if !config.game_enabled {
+            if !config.game.enabled {
                 return Err(CommandError::CommandFailed(TextComponent::text(
                     "The game is currently disabled.",
                 )));
             }
 
-            team_spawn_target(&config, team)
+            (team_spawn_target(&config, team), config.game.area)
         };
 
         let player_name = player.get_name();
+        let world = player.get_world();
 
-        let join_result = self
-            .state
-            .game
-            .lock()
-            .expect("game lock poisoned")
-            .join_team(&player_name, team);
+        let join_result = {
+            let mut game = self.state.game.lock().expect("game lock poisoned");
+
+            if game.is_restoring_map() {
+                return Err(CommandError::CommandFailed(TextComponent::text(
+                    "The map is being restored. Try again in a moment.",
+                )));
+            }
+
+            match game.join_team(&player_name, team) {
+                Ok(()) => {
+                    // The first team join of a match captures the original state of game.area.
+                    if !game.has_map_snapshot() {
+                        match MapSnapshot::capture(&world, game_area) {
+                            Ok(snapshot) => {
+                                info!(
+                                    "Saved game.area snapshot: {} blocks, {} block entities",
+                                    snapshot.block_count(),
+                                    snapshot.block_entity_count()
+                                );
+
+                                game.set_map_snapshot(snapshot);
+                            }
+
+                            Err(err) => {
+                                game.remove_player(&player_name);
+
+                                error!("Failed to snapshot game.area for the new match: {err}");
+
+                                return Err(CommandError::CommandFailed(TextComponent::text(
+                                    &format!("Failed to snapshot game.area: {err}"),
+                                )));
+                            }
+                        }
+                    }
+
+                    Ok(())
+                }
+
+                Err(current_team) => Err(current_team),
+            }
+        };
 
         if let Err(current_team) = join_result {
             if current_team == team {

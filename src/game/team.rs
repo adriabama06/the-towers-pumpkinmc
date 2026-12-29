@@ -28,7 +28,7 @@ impl Team {
         }
     }
 
-    pub fn spawn(self, config: &Config) -> Vec3 {
+    pub fn spawn(self, config: &Config) -> Vec3<f64> {
         match self {
             Self::Blue => config.teams.blue.spawn,
             Self::Red => config.teams.red.spawn,

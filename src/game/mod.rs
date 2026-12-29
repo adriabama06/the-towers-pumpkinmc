@@ -4,10 +4,12 @@
 //! integrate that logic with the Pumpkin plugin API.
 
 mod actions;
+mod combat;
 mod events;
 mod protection;
 mod rules;
 mod scoreboard;
+mod snapshot;
 mod state;
 mod team;
 #[cfg(test)]
@@ -24,6 +26,7 @@ use crate::state::PluginState;
 
 pub use actions::{refresh_all_scoreboards, teleport_player};
 pub use rules::team_spawn_target;
+pub use snapshot::MapSnapshot;
 pub use state::GameState;
 pub use team::Team;
 
@@ -47,5 +50,6 @@ pub fn register_handlers(context: &Context, state: Arc<PluginState>) {
         true,
     );
 
+    combat::register(context, &state);
     protection::register(context, &state);
 }

@@ -2,13 +2,18 @@
 
 use std::collections::BTreeMap;
 
-use super::team::{Scores, Team};
+use super::{
+    snapshot::MapSnapshot,
+    team::{Scores, Team},
+};
 
 /// Runtime state for the current match.
 #[derive(Debug, Default)]
 pub struct GameState {
     teams: BTreeMap<String, Team>,
     scores: Scores,
+    map_snapshot: Option<MapSnapshot>,
+    restoring_map: bool,
 }
 
 impl GameState {
@@ -44,7 +49,29 @@ impl GameState {
         (self.scores, self.teams.clone())
     }
 
+    pub fn has_map_snapshot(&self) -> bool {
+        self.map_snapshot.is_some()
+    }
+
+    pub fn set_map_snapshot(&mut self, snapshot: MapSnapshot) {
+        self.map_snapshot = Some(snapshot);
+    }
+
+    pub fn take_map_snapshot(&mut self) -> Option<MapSnapshot> {
+        self.map_snapshot.take()
+    }
+
+    pub fn is_restoring_map(&self) -> bool {
+        self.restoring_map
+    }
+
+    pub fn set_restoring_map(&mut self, restoring: bool) {
+        self.restoring_map = restoring;
+    }
+
     /// Removes everyone from their team and resets scores.
+    ///
+    /// The map snapshot is kept until it has been restored by the winner handling.
     pub fn reset(&mut self) {
         self.teams.clear();
         self.scores.reset();

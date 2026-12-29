@@ -1,20 +1,21 @@
-//! Block protection for the waiting area and both cages while the game is enabled.
+//! Block protection for the game area boundaries, waiting area and both cages.
 
 use std::sync::Arc;
 
 use pumpkin_plugin_api::{
     Context, EventPriority, Server,
     events::{
-        BlockBreakEvent, BlockBurnEvent, BlockDamageEvent, BlockDestroyEvent, BlockDispenseEvent,
-        BlockExplodeEvent, BlockFadeEvent, BlockFormEvent, BlockFromToEvent, BlockGrowEvent,
-        BlockIgniteEvent, BlockPhysicsEvent, BlockPistonExtendEvent, BlockPistonRetractEvent,
-        BlockPlaceEvent, BlockRedstoneEvent, EntityExplodeEvent, EventHandler, EventRef,
-        PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent, SignChangeEvent,
-        SpongeAbsorbEvent, TntPrimeEvent,
+        BlockBreakEvent, BlockBrushEvent, BlockBurnEvent, BlockDamageEvent, BlockDestroyEvent,
+        BlockDispenseArmorEvent, BlockDispenseEvent, BlockDispenseLootEvent, BlockExplodeEvent,
+        BlockFadeEvent, BlockFertilizeEvent, BlockFormEvent, BlockFromToEvent, BlockGrowEvent,
+        BlockIgniteEvent, BlockMultiPlaceEvent, BlockPhysicsEvent, BlockPistonExtendEvent,
+        BlockPistonRetractEvent, BlockPlaceEvent, BlockRedstoneEvent, BlockSpreadEvent,
+        EntityExplodeEvent, EventHandler, EventRef, PlayerBucketEmptyEvent, PlayerBucketFillEvent,
+        PlayerInteractEvent, SignChangeEvent, SpongeAbsorbEvent, TntPrimeEvent,
     },
 };
 
-use crate::{geometry::BlockPos, state::PluginState};
+use crate::{geometry::Vec3, state::PluginState};
 
 use super::rules::is_protected_position;
 
@@ -29,10 +30,14 @@ impl BlockProtectionHandler {
     }
 }
 
-fn is_protected(state: &PluginState, pos: BlockPos) -> bool {
+fn is_protected(state: &PluginState, pos: Vec3<i32>) -> bool {
     let config = state.config.read().expect("config lock poisoned");
 
     is_protected_position(&config, pos)
+}
+
+fn api_block_pos(pos: pumpkin_plugin_api::common::BlockPos) -> Vec3<i32> {
+    Vec3::<i32>::new(pos.x, pos.y, pos.z)
 }
 
 macro_rules! protect_block_pos_event {
@@ -44,7 +49,7 @@ macro_rules! protect_block_pos_event {
                         return;
                     };
 
-                    let pos = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
+                    let pos = api_block_pos(data.block_pos);
 
                     if is_protected(&self.state, pos) {
                         let _ = event.update(|event| event.cancelled = true);
@@ -57,10 +62,13 @@ macro_rules! protect_block_pos_event {
 
 protect_block_pos_event!(
     BlockBreakEvent,
+    BlockBrushEvent,
     BlockBurnEvent,
     BlockDamageEvent,
     BlockDestroyEvent,
+    BlockDispenseArmorEvent,
     BlockDispenseEvent,
+    BlockDispenseLootEvent,
     BlockFadeEvent,
     BlockFormEvent,
     BlockGrowEvent,
@@ -84,9 +92,7 @@ impl EventHandler<PlayerInteractEvent> for BlockProtectionHandler {
             return;
         };
 
-        let pos = BlockPos::new(clicked.x, clicked.y, clicked.z);
-
-        if is_protected(&self.state, pos) {
+        if is_protected(&self.state, api_block_pos(clicked)) {
             let _ = event.update(|event| event.cancelled = true);
         }
     }
@@ -98,8 +104,8 @@ impl EventHandler<BlockFromToEvent> for BlockProtectionHandler {
             return;
         };
 
-        let from = BlockPos::new(data.from_pos.x, data.from_pos.y, data.from_pos.z);
-        let to = BlockPos::new(data.to_pos.x, data.to_pos.y, data.to_pos.z);
+        let from = api_block_pos(data.from_pos);
+        let to = api_block_pos(data.to_pos);
 
         if is_protected(&self.state, from) || is_protected(&self.state, to) {
             let _ = event.update(|event| event.cancelled = true);
@@ -113,8 +119,8 @@ impl EventHandler<BlockPhysicsEvent> for BlockProtectionHandler {
             return;
         };
 
-        let pos = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
-        let changed = BlockPos::new(data.changed_pos.x, data.changed_pos.y, data.changed_pos.z);
+        let pos = api_block_pos(data.block_pos);
+        let changed = api_block_pos(data.changed_pos);
 
         if is_protected(&self.state, pos) || is_protected(&self.state, changed) {
             let _ = event.update(|event| event.cancelled = true);
@@ -128,12 +134,12 @@ impl EventHandler<BlockExplodeEvent> for BlockProtectionHandler {
             return;
         };
 
-        let origin = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
+        let origin = api_block_pos(data.block_pos);
         let affects_protected = is_protected(&self.state, origin)
             || data
                 .affected_blocks
                 .iter()
-                .any(|pos| is_protected(&self.state, BlockPos::new(pos.x, pos.y, pos.z)));
+                .any(|pos| is_protected(&self.state, api_block_pos(*pos)));
 
         if affects_protected {
             let _ = event.update(|event| event.cancelled = true);
@@ -150,7 +156,7 @@ impl EventHandler<EntityExplodeEvent> for BlockProtectionHandler {
         let affects_protected = data
             .affected_blocks
             .iter()
-            .any(|pos| is_protected(&self.state, BlockPos::new(pos.x, pos.y, pos.z)));
+            .any(|pos| is_protected(&self.state, api_block_pos(*pos)));
 
         if affects_protected {
             let _ = event.update(|event| event.cancelled = true);
@@ -164,12 +170,12 @@ impl EventHandler<BlockPistonExtendEvent> for BlockProtectionHandler {
             return;
         };
 
-        let piston = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
+        let piston = api_block_pos(data.block_pos);
         let affects_protected = is_protected(&self.state, piston)
             || data
                 .blocks
                 .iter()
-                .any(|pos| is_protected(&self.state, BlockPos::new(pos.x, pos.y, pos.z)));
+                .any(|pos| is_protected(&self.state, api_block_pos(*pos)));
 
         if affects_protected {
             let _ = event.update(|event| event.cancelled = true);
@@ -183,12 +189,63 @@ impl EventHandler<BlockPistonRetractEvent> for BlockProtectionHandler {
             return;
         };
 
-        let piston = BlockPos::new(data.block_pos.x, data.block_pos.y, data.block_pos.z);
+        let piston = api_block_pos(data.block_pos);
         let affects_protected = is_protected(&self.state, piston)
             || data
                 .blocks
                 .iter()
-                .any(|pos| is_protected(&self.state, BlockPos::new(pos.x, pos.y, pos.z)));
+                .any(|pos| is_protected(&self.state, api_block_pos(*pos)));
+
+        if affects_protected {
+            let _ = event.update(|event| event.cancelled = true);
+        }
+    }
+}
+
+impl EventHandler<BlockSpreadEvent> for BlockProtectionHandler {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockSpreadEvent>) {
+        let Ok(data) = event.get() else {
+            return;
+        };
+
+        let source = api_block_pos(data.source_pos);
+        let target = api_block_pos(data.target_pos);
+
+        if is_protected(&self.state, source) || is_protected(&self.state, target) {
+            let _ = event.update(|event| event.cancelled = true);
+        }
+    }
+}
+
+impl EventHandler<BlockFertilizeEvent> for BlockProtectionHandler {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockFertilizeEvent>) {
+        let Ok(data) = event.get() else {
+            return;
+        };
+
+        let origin = api_block_pos(data.block_pos);
+        let affects_protected = is_protected(&self.state, origin)
+            || data
+                .changed_blocks
+                .iter()
+                .any(|(pos, _)| is_protected(&self.state, api_block_pos(*pos)));
+
+        if affects_protected {
+            let _ = event.update(|event| event.cancelled = true);
+        }
+    }
+}
+
+impl EventHandler<BlockMultiPlaceEvent> for BlockProtectionHandler {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockMultiPlaceEvent>) {
+        let Ok(data) = event.get() else {
+            return;
+        };
+
+        let affects_protected = data
+            .placed_blocks
+            .iter()
+            .any(|(pos, _)| is_protected(&self.state, api_block_pos(*pos)));
 
         if affects_protected {
             let _ = event.update(|event| event.cancelled = true);
@@ -212,21 +269,27 @@ pub(super) fn register(context: &Context, state: &Arc<PluginState>) {
 
     register_protection!(
         BlockBreakEvent,
+        BlockBrushEvent,
         BlockBurnEvent,
         BlockDamageEvent,
         BlockDestroyEvent,
+        BlockDispenseArmorEvent,
         BlockDispenseEvent,
+        BlockDispenseLootEvent,
         BlockExplodeEvent,
         BlockFadeEvent,
+        BlockFertilizeEvent,
         BlockFormEvent,
         BlockFromToEvent,
         BlockGrowEvent,
         BlockIgniteEvent,
+        BlockMultiPlaceEvent,
         BlockPhysicsEvent,
         BlockPistonExtendEvent,
         BlockPistonRetractEvent,
         BlockPlaceEvent,
         BlockRedstoneEvent,
+        BlockSpreadEvent,
         EntityExplodeEvent,
         PlayerBucketEmptyEvent,
         PlayerBucketFillEvent,

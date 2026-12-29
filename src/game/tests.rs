@@ -1,33 +1,31 @@
 use super::{
     rules::{
-        MoveOutcome, evaluate_move, is_protected_position, team_spawn_target, wait_spawn_target,
+        MoveOutcome, are_teammates, evaluate_move, is_protected_position, is_wait_area_position,
+        team_spawn_target, wait_spawn_target,
     },
     scoreboard::scoreboard_lines,
     state::GameState,
     team::{Scores, Team},
 };
 
-use crate::{
-    config::Config,
-    geometry::{BlockPos, Vec3},
-};
+use crate::{config::Config, geometry::Vec3};
 
 fn test_config() -> Config {
     let mut config = crate::config::parse(crate::config::DEFAULT_CONFIG).expect("default config");
-    config.game_enabled = true;
+    config.game.enabled = true;
     config
 }
 
-fn inside(cuboid: crate::geometry::Cuboid) -> Vec3 {
-    Vec3::new(
+fn inside(cuboid: crate::geometry::Cuboid) -> Vec3<f64> {
+    Vec3::<f64>::new(
         f64::from(cuboid.min.x) + 0.5,
         f64::from(cuboid.min.y) + 0.5,
         f64::from(cuboid.min.z) + 0.5,
     )
 }
 
-fn outside(cuboid: crate::geometry::Cuboid) -> Vec3 {
-    Vec3::new(
+fn outside(cuboid: crate::geometry::Cuboid) -> Vec3<f64> {
+    Vec3::<f64>::new(
         f64::from(cuboid.max.x) + 1.5,
         f64::from(cuboid.min.y) + 0.5,
         f64::from(cuboid.min.z) + 0.5,
@@ -85,7 +83,7 @@ fn unassigned_player_is_kept_in_wait_area() {
         &mut state,
         "alice",
         config.wait.spawn,
-        Vec3::new(50.0, 64.0, 0.0),
+        Vec3::<f64>::new(50.0, 64.0, 0.0),
     );
 
     assert_eq!(
@@ -99,8 +97,8 @@ fn unassigned_player_is_kept_in_wait_area() {
         &config,
         &mut state,
         "alice",
-        Vec3::new(0.0, 64.0, 0.0),
-        Vec3::new(1.0, 64.0, 0.0),
+        Vec3::<f64>::new(0.0, 64.0, 0.0),
+        Vec3::<f64>::new(1.0, 64.0, 0.0),
     );
 
     assert_eq!(outcome, MoveOutcome::default());
@@ -117,7 +115,7 @@ fn team_player_entering_wait_area_returns_to_team_spawn() {
         &mut state,
         "alice",
         config.teams.blue.spawn,
-        Vec3::new(0.0, 64.0, 0.0),
+        Vec3::<f64>::new(0.0, 64.0, 0.0),
     );
 
     assert_eq!(
@@ -127,7 +125,7 @@ fn team_player_entering_wait_area_returns_to_team_spawn() {
 }
 
 #[test]
-fn leaving_game_area_returns_to_team_or_wait_spawn() {
+fn leaving_game_area_resets_player_and_returns_to_spawn() {
     let config = test_config();
     let mut state = GameState::default();
 
@@ -136,8 +134,9 @@ fn leaving_game_area_returns_to_team_or_wait_spawn() {
         &mut state,
         "alice",
         config.wait.spawn,
-        Vec3::new(500.0, 64.0, 0.0),
+        Vec3::<f64>::new(500.0, 64.0, 0.0),
     );
+    assert!(outcome.reset_player);
     assert_eq!(
         outcome.teleport_to.map(|target| target.position),
         Some(config.wait.spawn)
@@ -150,8 +149,9 @@ fn leaving_game_area_returns_to_team_or_wait_spawn() {
         &mut state,
         "alice",
         config.teams.blue.spawn,
-        Vec3::new(500.0, 64.0, 0.0),
+        Vec3::<f64>::new(500.0, 64.0, 0.0),
     );
+    assert!(outcome.reset_player);
     assert_eq!(
         outcome.teleport_to,
         Some(team_spawn_target(&config, Team::Blue))
@@ -161,7 +161,7 @@ fn leaving_game_area_returns_to_team_or_wait_spawn() {
 #[test]
 fn disabled_game_does_not_restrict_movement() {
     let mut config = test_config();
-    config.game_enabled = false;
+    config.game.enabled = false;
     let mut state = GameState::default();
 
     let outcome = evaluate_move(
@@ -169,7 +169,7 @@ fn disabled_game_does_not_restrict_movement() {
         &mut state,
         "alice",
         config.wait.spawn,
-        Vec3::new(500.0, 64.0, 0.0),
+        Vec3::<f64>::new(500.0, 64.0, 0.0),
     );
 
     assert_eq!(outcome, MoveOutcome::default());
@@ -236,6 +236,7 @@ fn entering_own_team_cage_returns_to_spawn_without_scoring() {
         outcome.teleport_to,
         Some(team_spawn_target(&config, Team::Blue))
     );
+    assert_eq!(outcome.message, Some("You cannot enter your own cage"));
     assert_eq!(state.scores(), Scores::default());
 }
 
@@ -270,10 +271,10 @@ fn reaching_win_points_resets_the_match() {
 #[test]
 fn team_spawn_faces_away_from_own_cage() {
     let mut config = test_config();
-    config.teams.blue.spawn = Vec3::new(0.0, 64.0, 0.0);
+    config.teams.blue.spawn = Vec3::<f64>::new(0.0, 64.0, 0.0);
     config.teams.red.cage = crate::geometry::Cuboid::from_corners(
-        BlockPos::new(-1, 60, -11),
-        BlockPos::new(0, 80, -10),
+        Vec3::<i32>::new(-1, 60, -11),
+        Vec3::<i32>::new(0, 80, -10),
     );
 
     let target = team_spawn_target(&config, Team::Blue);
@@ -286,9 +287,9 @@ fn team_spawn_faces_away_from_own_cage() {
 #[test]
 fn wait_spawn_faces_midpoint_between_team_spawns() {
     let mut config = test_config();
-    config.wait.spawn = Vec3::new(0.0, 64.0, 0.0);
-    config.teams.blue.spawn = Vec3::new(10.0, 64.0, 0.0);
-    config.teams.red.spawn = Vec3::new(10.0, 64.0, 10.0);
+    config.wait.spawn = Vec3::<f64>::new(0.0, 64.0, 0.0);
+    config.teams.blue.spawn = Vec3::<f64>::new(10.0, 64.0, 0.0);
+    config.teams.red.spawn = Vec3::<f64>::new(10.0, 64.0, 10.0);
 
     let target = wait_spawn_target(&config);
 
@@ -298,22 +299,101 @@ fn wait_spawn_faces_midpoint_between_team_spawns() {
 }
 
 #[test]
-fn block_protection_covers_wait_area_and_cages() {
+fn block_protection_covers_outside_game_area_wait_area_and_cages() {
+    let mut config = test_config();
+    config.game.spawn_protection = 0;
+
+    assert!(is_protected_position(
+        &config,
+        Vec3::<i32>::from_position(config.wait.spawn)
+    ));
+    assert!(is_protected_position(&config, config.teams.blue.cage.min));
+    assert!(is_protected_position(&config, config.teams.red.cage.min));
+    assert!(is_protected_position(
+        &config,
+        Vec3::<i32>::new(200, 64, 200)
+    ));
+    assert!(!is_protected_position(
+        &config,
+        Vec3::<i32>::from_position(config.teams.blue.spawn)
+    ));
+    assert!(!is_protected_position(&config, Vec3::<i32>::new(0, 10, 0)));
+
+    config.game.enabled = false;
+    assert!(!is_protected_position(
+        &config,
+        Vec3::<i32>::from_position(config.wait.spawn)
+    ));
+    assert!(!is_protected_position(
+        &config,
+        Vec3::<i32>::new(200, 64, 200)
+    ));
+}
+
+#[test]
+fn spawn_protection_covers_blocks_around_team_spawns() {
     let mut config = test_config();
 
     assert!(is_protected_position(
         &config,
-        BlockPos::from_position(config.wait.spawn)
+        Vec3::<i32>::from_position(config.teams.blue.spawn)
     ));
-    assert!(is_protected_position(&config, config.teams.blue.cage.min));
-    assert!(is_protected_position(&config, config.teams.red.cage.min));
-    assert!(!is_protected_position(&config, BlockPos::new(200, 64, 200)));
-
-    config.game_enabled = false;
+    assert!(is_protected_position(
+        &config,
+        Vec3::<i32>::from_position(config.teams.red.spawn)
+    ));
+    assert!(is_protected_position(&config, Vec3::<i32>::new(104, 64, 0)));
     assert!(!is_protected_position(
         &config,
-        BlockPos::from_position(config.wait.spawn)
+        Vec3::<i32>::new(106, 64, 0)
     ));
+
+    config.game.spawn_protection = 0;
+    assert!(!is_protected_position(
+        &config,
+        Vec3::<i32>::from_position(config.teams.blue.spawn)
+    ));
+}
+
+#[test]
+fn spawn_protection_does_not_cover_wait_spawn_outside_wait_area() {
+    let mut config = test_config();
+    config.wait.area = crate::geometry::Cuboid::from_corners(
+        Vec3::<i32>::new(50, 60, 50),
+        Vec3::<i32>::new(60, 80, 60),
+    );
+
+    assert!(!is_protected_position(
+        &config,
+        Vec3::<i32>::from_position(config.wait.spawn)
+    ));
+    assert!(is_protected_position(
+        &config,
+        Vec3::<i32>::from_position(config.teams.blue.spawn)
+    ));
+}
+
+#[test]
+fn wait_area_is_only_active_while_game_is_enabled() {
+    let mut config = test_config();
+
+    assert!(is_wait_area_position(&config, config.wait.spawn));
+    assert!(!is_wait_area_position(&config, config.teams.blue.spawn));
+
+    config.game.enabled = false;
+    assert!(!is_wait_area_position(&config, config.wait.spawn));
+}
+
+#[test]
+fn detects_players_on_the_same_team() {
+    let mut state = GameState::default();
+    state.join_team("alice", Team::Blue).unwrap();
+    state.join_team("bob", Team::Blue).unwrap();
+    state.join_team("carol", Team::Red).unwrap();
+
+    assert!(are_teammates(&state, "alice", "bob"));
+    assert!(!are_teammates(&state, "alice", "carol"));
+    assert!(!are_teammates(&state, "alice", "dave"));
 }
 
 #[test]

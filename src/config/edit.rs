@@ -2,12 +2,13 @@
 
 use toml_edit::{Array, DocumentMut, Item, Table, Value};
 
-use crate::geometry::{BlockPos, Vec3};
+use crate::geometry::Vec3;
 
 /// Keys that can be changed from the `/towers set` command.
 pub const SETTABLE_KEYS: &[&str] = &[
-    "game_enabled",
-    "game_area",
+    "game.enabled",
+    "game.area",
+    "game.spawn_protection",
     "win_points",
     "wait.spawn",
     "wait.area",
@@ -21,7 +22,7 @@ pub const SETTABLE_KEYS: &[&str] = &[
 pub fn uses_integer_coordinates(key: &str) -> bool {
     matches!(
         key.trim(),
-        "game_area" | "wait.area" | "teams.blue.cage" | "teams.red.cage"
+        "game.area" | "wait.area" | "teams.blue.cage" | "teams.red.cage"
     )
 }
 
@@ -32,14 +33,24 @@ pub fn update_config_text(contents: &str, key: &str, raw_value: &str) -> Result<
         .map_err(|err| format!("Invalid config file: {err}"))?;
 
     match key.trim() {
-        "game_enabled" => {
-            let enabled = parse_game_enabled(raw_value)?;
+        "game.enabled" => {
+            let enabled = parse_enabled(raw_value)?;
 
-            set_path(&mut document, &["game_enabled"], Value::from(enabled))?;
+            set_path(&mut document, &["game", "enabled"], Value::from(enabled))?;
         }
 
-        "game_area" => {
-            update_cuboid(&mut document, &["game_area"], raw_value)?;
+        "game.area" => {
+            update_cuboid(&mut document, &["game", "area"], raw_value)?;
+        }
+
+        "game.spawn_protection" => {
+            let radius = parse_spawn_protection(raw_value)?;
+
+            set_path(
+                &mut document,
+                &["game", "spawn_protection"],
+                Value::from(i64::from(radius)),
+            )?;
         }
 
         "win_points" => {
@@ -105,12 +116,19 @@ pub fn update_config_text(contents: &str, key: &str, raw_value: &str) -> Result<
     Ok(document.to_string())
 }
 
-fn parse_game_enabled(raw_value: &str) -> Result<bool, String> {
+fn parse_enabled(raw_value: &str) -> Result<bool, String> {
     match raw_value.trim() {
         "true" => Ok(true),
         "false" => Ok(false),
-        _ => Err("game_enabled must be true or false".into()),
+        _ => Err("game.enabled must be true or false".into()),
     }
+}
+
+fn parse_spawn_protection(raw_value: &str) -> Result<u32, String> {
+    raw_value
+        .trim()
+        .parse()
+        .map_err(|_| "game.spawn_protection must be a non-negative integer".to_string())
 }
 
 fn parse_win_points(raw_value: &str) -> Result<u32, String> {
@@ -166,7 +184,7 @@ fn parse_integer_list(raw_value: &str) -> Result<Vec<i32>, String> {
     Ok(numbers)
 }
 
-fn parse_point(raw_value: &str) -> Result<Vec3, String> {
+fn parse_point(raw_value: &str) -> Result<Vec3<f64>, String> {
     let numbers = parse_number_list(raw_value)?;
 
     let [x, y, z] = numbers.as_slice() else {
@@ -176,8 +194,8 @@ fn parse_point(raw_value: &str) -> Result<Vec3, String> {
     make_point(*x, *y, *z)
 }
 
-fn make_point(x: f64, y: f64, z: f64) -> Result<Vec3, String> {
-    let point = Vec3::new(x, y, z);
+fn make_point(x: f64, y: f64, z: f64) -> Result<Vec3<f64>, String> {
+    let point = Vec3::<f64>::new(x, y, z);
 
     if !point.is_finite() {
         return Err("Point coordinates must be finite numbers".into());
@@ -194,7 +212,7 @@ fn update_cuboid(document: &mut DocumentMut, path: &[&str], raw_value: &str) -> 
     set_path(document, path, Value::Array(cuboid_array(corners)))
 }
 
-fn get_cuboid_corners(document: &DocumentMut, path: &[&str]) -> Result<[BlockPos; 2], String> {
+fn get_cuboid_corners(document: &DocumentMut, path: &[&str]) -> Result<[Vec3<i32>; 2], String> {
     let key_path = path.join(".");
 
     let value = get_value(document, path)?;
@@ -207,7 +225,7 @@ fn get_cuboid_corners(document: &DocumentMut, path: &[&str]) -> Result<[BlockPos
         return Err(format!("'{key_path}' must contain two corners"));
     }
 
-    let mut corners = [BlockPos::new(0, 0, 0); 2];
+    let mut corners = [Vec3::<i32>::new(0, 0, 0); 2];
 
     for (index, item) in array.iter().enumerate() {
         let inner = item.as_array().ok_or_else(|| {
@@ -229,24 +247,27 @@ fn get_cuboid_corners(document: &DocumentMut, path: &[&str]) -> Result<[BlockPos
                 .ok_or_else(|| format!("Corner {index} of '{key_path}' must contain numbers"))?;
         }
 
-        corners[index] = BlockPos::try_from(numbers)
+        corners[index] = Vec3::<i32>::try_from(numbers)
             .map_err(|err| format!("Corner {index} of '{key_path}': {err}"))?;
     }
 
     Ok(corners)
 }
 
-fn parse_cuboid_corners(raw_value: &str, current: [BlockPos; 2]) -> Result<[BlockPos; 2], String> {
+fn parse_cuboid_corners(
+    raw_value: &str,
+    current: [Vec3<i32>; 2],
+) -> Result<[Vec3<i32>; 2], String> {
     let numbers = parse_integer_list(raw_value)?;
 
     match numbers.as_slice() {
         [x1, y1, z1, x2, y2, z2] => Ok([
-            BlockPos::new(*x1, *y1, *z1),
-            BlockPos::new(*x2, *y2, *z2),
+            Vec3::<i32>::new(*x1, *y1, *z1),
+            Vec3::<i32>::new(*x2, *y2, *z2),
         ]),
 
         [index, x, y, z] => {
-            let point = BlockPos::new(*x, *y, *z);
+            let point = Vec3::<i32>::new(*x, *y, *z);
 
             if *index == 0 {
                 Ok([point, current[1]])
@@ -264,7 +285,7 @@ fn parse_cuboid_corners(raw_value: &str, current: [BlockPos; 2]) -> Result<[Bloc
     }
 }
 
-fn point_array(point: Vec3) -> Array {
+fn point_array(point: Vec3<f64>) -> Array {
     let mut array = Array::new();
 
     array.push(point.x);
@@ -274,7 +295,7 @@ fn point_array(point: Vec3) -> Array {
     array
 }
 
-fn cuboid_array(corners: [BlockPos; 2]) -> Array {
+fn cuboid_array(corners: [Vec3<i32>; 2]) -> Array {
     let mut array = Array::new();
 
     array.push(Value::Array(block_pos_array(corners[0])));
@@ -283,7 +304,7 @@ fn cuboid_array(corners: [BlockPos; 2]) -> Array {
     array
 }
 
-fn block_pos_array(point: BlockPos) -> Array {
+fn block_pos_array(point: Vec3<i32>) -> Array {
     let mut array = Array::new();
 
     array.push(i64::from(point.x));

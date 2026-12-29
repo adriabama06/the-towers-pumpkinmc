@@ -12,15 +12,19 @@ pub const DEFAULT_CONFIG: &str = r#"# The Towers configuration
 # Areas are cuboids defined by two opposite corners, in any order:
 #   [[x1, y1, z1], [x2, y2, z2]]
 
-# Enables the game mechanics and area restrictions.
-# Set to false while editing the world so nothing is restricted.
-game_enabled = false
-
-# Cuboid players must stay inside while the game is enabled.
-game_area = [[-150, 0, -150], [150, 120, 150]]
-
 # First team to reach this score wins the game.
 win_points = 8
+
+[game]
+# Enables the game mechanics and area restrictions.
+# Set to false while editing the world so nothing is restricted.
+enabled = false
+# Cuboid players must stay inside and can modify while the game is enabled.
+# Everything in this area is snapshotted when a match starts and restored when a team wins.
+area = [[-150, 0, -150], [150, 120, 150]]
+# Radius in blocks around both team spawns where blocks cannot be modified.
+# The waiting spawn is already protected by wait.area. Set to 0 to disable.
+spawn_protection = 5
 
 [wait]
 # Spawn point where players wait before the game starts.
@@ -48,19 +52,36 @@ cage = [[95, 60, -15], [105, 80, -5]]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
-    pub game_enabled: bool,
-    #[serde(default)]
-    pub game_area: Cuboid,
+    pub game: GameConfig,
     pub win_points: u32,
     pub wait: WaitConfig,
     pub teams: TeamsConfig,
+}
+
+/// Configuration for the playable game area.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct GameConfig {
+    pub enabled: bool,
+    pub area: Cuboid,
+    pub spawn_protection: u32,
+}
+
+impl Default for GameConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            area: Cuboid::default(),
+            spawn_protection: 5,
+        }
+    }
 }
 
 /// Configuration for the waiting/lobby area.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaitConfig {
-    pub spawn: Vec3,
+    pub spawn: Vec3<f64>,
     pub area: Cuboid,
 }
 
@@ -76,21 +97,20 @@ pub struct TeamsConfig {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TeamConfig {
-    pub spawn: Vec3,
+    pub spawn: Vec3<f64>,
     pub cage: Cuboid,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        let zero = Vec3::new(0.0, 0.0, 0.0);
+        let zero = Vec3::<f64>::new(0.0, 0.0, 0.0);
         let zero_team = TeamConfig {
             spawn: zero,
             cage: Cuboid::default(),
         };
 
         Self {
-            game_enabled: false,
-            game_area: Cuboid::default(),
+            game: GameConfig::default(),
             win_points: 0,
             wait: WaitConfig {
                 spawn: zero,
@@ -119,10 +139,11 @@ impl Config {
 
     pub fn summary(&self) -> String {
         format!(
-            "game_enabled={} | game area={}..{} | win_points={} | wait spawn={} area={}..{} | blue spawn={} cage={}..{} | red spawn={} cage={}..{}",
-            self.game_enabled,
-            self.game_area.min,
-            self.game_area.max,
+            "game.enabled={} | game area={}..{} spawn_protection={} | win_points={} | wait spawn={} area={}..{} | blue spawn={} cage={}..{} | red spawn={} cage={}..{}",
+            self.game.enabled,
+            self.game.area.min,
+            self.game.area.max,
+            self.game.spawn_protection,
             self.win_points,
             self.wait.spawn,
             self.wait.area.min,
@@ -137,7 +158,7 @@ impl Config {
     }
 }
 
-fn check_point(name: &str, point: Vec3) -> Result<(), String> {
+fn check_point(name: &str, point: Vec3<f64>) -> Result<(), String> {
     if point.is_finite() {
         Ok(())
     } else {

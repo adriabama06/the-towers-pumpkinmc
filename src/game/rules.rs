@@ -1,11 +1,11 @@
 //! Pure movement, restriction, scoring and orientation rules.
 
-use crate::{
-    config::Config,
-    geometry::{BlockPos, Vec3},
-};
+use crate::{config::Config, geometry::Vec3};
 
 use super::{state::GameState, team::Team};
+
+/// Message shown when a player enters their own team's cage.
+pub const OWN_CAGE_MESSAGE: &str = "You cannot enter your own cage";
 
 /// Result of evaluating a player's movement against the current game rules.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -16,17 +16,21 @@ pub struct MoveOutcome {
     pub scored: Option<Team>,
     /// Team that won the game, which resets the match and teleports everyone.
     pub winner: Option<Team>,
+    /// Whether the moving player left `game.area` and their progress must be reset.
+    pub reset_player: bool,
+    /// Optional system message to send to the moving player.
+    pub message: Option<&'static str>,
 }
 
 /// Where to teleport a player and which way they should face.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TeleportTarget {
-    pub position: Vec3,
+    pub position: Vec3<f64>,
     pub yaw: f32,
     pub pitch: f32,
 }
 
-fn yaw_towards(from: Vec3, to: Vec3) -> f32 {
+fn yaw_towards(from: Vec3<f64>, to: Vec3<f64>) -> f32 {
     let dx = to.x - from.x;
     let dz = to.z - from.z;
 
@@ -64,12 +68,57 @@ pub fn team_spawn_target(config: &Config, team: Team) -> TeleportTarget {
     }
 }
 
+fn is_within_spawn_protection(config: &Config, pos: Vec3<i32>) -> bool {
+    let radius = f64::from(config.game.spawn_protection);
+
+    if radius <= 0.0 {
+        return false;
+    }
+
+    let center = Vec3::new(
+        f64::from(pos.x) + 0.5,
+        f64::from(pos.y) + 0.5,
+        f64::from(pos.z) + 0.5,
+    );
+    let radius_squared = radius * radius;
+
+    // `wait.spawn` is already protected by `wait.area`, so spawn protection only needs
+    // to cover the two team spawns.
+    [config.teams.blue.spawn, config.teams.red.spawn]
+        .into_iter()
+        .any(|spawn| {
+            let dx = center.x - spawn.x;
+            let dy = center.y - spawn.y;
+            let dz = center.z - spawn.z;
+
+            dx * dx + dy * dy + dz * dz <= radius_squared
+        })
+}
+
 /// Returns whether blocks at `pos` cannot be modified while the game is enabled.
-pub fn is_protected_position(config: &Config, pos: BlockPos) -> bool {
-    config.game_enabled
-        && (config.wait.area.contains_block(pos)
+///
+/// Blocks can only be modified inside `game.area`, and never inside the waiting area,
+/// either team cage, or the spawn protection radius around either team spawn.
+pub fn is_protected_position(config: &Config, pos: Vec3<i32>) -> bool {
+    config.game.enabled
+        && (!config.game.area.contains_block(pos)
+            || config.wait.area.contains_block(pos)
             || config.teams.blue.cage.contains_block(pos)
-            || config.teams.red.cage.contains_block(pos))
+            || config.teams.red.cage.contains_block(pos)
+            || is_within_spawn_protection(config, pos))
+}
+
+/// Returns whether a player at `pos` is protected by the waiting area rules.
+pub fn is_wait_area_position(config: &Config, pos: Vec3<f64>) -> bool {
+    config.game.enabled && config.wait.area.contains(pos)
+}
+
+/// Returns whether both players belong to the same team in the current match.
+pub fn are_teammates(game: &GameState, first: &str, second: &str) -> bool {
+    matches!(
+        (game.team_of(first), game.team_of(second)),
+        (Some(first_team), Some(second_team)) if first_team == second_team
+    )
 }
 
 /// Evaluates a move and updates the game state accordingly.
@@ -79,16 +128,16 @@ pub fn evaluate_move(
     config: &Config,
     game: &mut GameState,
     player_name: &str,
-    from: Vec3,
-    to: Vec3,
+    from: Vec3<f64>,
+    to: Vec3<f64>,
 ) -> MoveOutcome {
-    if !config.game_enabled {
+    if !config.game.enabled {
         return MoveOutcome::default();
     }
 
     let team = game.team_of(player_name);
 
-    if !config.game_area.contains(to) {
+    if !config.game.area.contains(to) {
         let target = match team {
             Some(team) => team_spawn_target(config, team),
             None => wait_spawn_target(config),
@@ -96,6 +145,7 @@ pub fn evaluate_move(
 
         return MoveOutcome {
             teleport_to: Some(target),
+            reset_player: true,
             ..MoveOutcome::default()
         };
     }
@@ -132,13 +182,14 @@ pub fn evaluate_move(
                 teleport_to: None,
                 scored: Some(team),
                 winner: Some(team),
+                ..MoveOutcome::default()
             };
         }
 
         return MoveOutcome {
             teleport_to: Some(team_spawn_target(config, team)),
             scored: Some(team),
-            winner: None,
+            ..MoveOutcome::default()
         };
     }
 
@@ -147,6 +198,7 @@ pub fn evaluate_move(
     if !own_cage.contains(from) && own_cage.contains(to) {
         return MoveOutcome {
             teleport_to: Some(team_spawn_target(config, team)),
+            message: Some(OWN_CAGE_MESSAGE),
             ..MoveOutcome::default()
         };
     }
