@@ -223,6 +223,7 @@ fn entering_enemy_cage_scores_and_returns_to_spawn() {
 
     let outcome = evaluate_move(&config, &mut state, "alice", outside_cage, inside_cage);
     assert_eq!(outcome.scored, Some(Team::Blue));
+    assert_eq!(outcome.scores, Some(Scores { blue: 1, red: 0 }));
     assert_eq!(outcome.winner, None);
     assert_eq!(
         outcome.teleport_to,
@@ -297,6 +298,7 @@ fn reaching_win_points_resets_the_match() {
     let outcome = evaluate_move(&config, &mut state, "alice", outside_cage, inside_cage);
 
     assert_eq!(outcome.scored, Some(Team::Blue));
+    assert_eq!(outcome.scores, Some(Scores { blue: 2, red: 0 }));
     assert_eq!(outcome.winner, Some(Team::Blue));
     assert_eq!(outcome.teleport_to, None);
     assert_eq!(state.scores(), Scores::default());

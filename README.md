@@ -137,7 +137,9 @@ game_disabled = "&cThe game is currently disabled."
 restoring_map = "&eThe map is being restored. Try again in a moment."
 snapshot_failed = "&cFailed to snapshot game.area: {error}"
 own_cage = "&cYou cannot enter your own cage"
-winner = "&6Team {team} won the game!"
+scored_point = "&aYou scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
+team_scored = "&6{player} scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
+winner = "&6Team {team} won the game! &7Final score: &9Blue {blue} &7- &cRed {red}"
 winner_sender = "&6The Towers"
 version = "&fThe Towers plugin version: {version}"
 missing_key = "&cMissing or invalid key."
@@ -151,7 +153,7 @@ reload_failed = "&cFailed to reload configuration or texts: {error}"
 
 - `items.blue` and `items.red` are the display names of the two lobby concrete items.
 - All messages are in English and support Minecraft color/style codes with either `&` or `§` (`&0`-`&f`, `&l`, `&o`, `&n`, `&m`, `&k`, `&r`, and `&x&R&R&G&G&B&B` hex colors).
-- Placeholders such as `{team}`, `{version}`, `{key}`, `{value}` and `{error}` are replaced at runtime.
+- Placeholders such as `{team}`, `{player}`, `{blue}`, `{red}`, `{version}`, `{key}`, `{value}` and `{error}` are replaced at runtime.
 - Unknown fields are rejected; missing fields fall back to the built-in defaults.
 
 ### Commands
@@ -197,12 +199,12 @@ While `game.enabled = true`:
 - Players cannot damage players on their own team.
 - Players cannot leave `game.area`; leaving resets their inventory, health, hunger and experience, teleports them to their team spawn (or `wait.spawn` if they are not on a team) and gives them the matching loadout: team leather armor for assigned players or the wait inventory for unassigned players.
 - Dying while the game is enabled skips the death screen and immediately performs the same reset, loadout and teleport as leaving `game.area`, with no inventory drops.
-- Entering the enemy team's cage (the team's configured target cage) awards one point to the player's team and teleports them back to their team spawn. Entering the team's own cage teleports them back to their team spawn without scoring and shows `You cannot enter your own cage`. Staying inside a cage does not award extra points.
+- Entering the enemy team's cage (the team's configured target cage) awards one point to the player's team and teleports them back to their team spawn. The scorer receives a personal message and other players receive a broadcast with the updated score. Entering the team's own cage teleports them back to their team spawn without scoring and shows `You cannot enter your own cage`. Staying inside a cage does not award extra points.
 - When the first player joins a team and no match is in progress, the plugin snapshots every block state and block entity in `game.area`.
 - While the game is enabled, players cannot place, break, interact with, or otherwise modify blocks outside `game.area`, inside `wait.area`, inside either team cage, or within `game.spawn_protection` blocks of either team spawn.
 - Players cannot change teams after joining.
 - The right-side scoreboard shows the blue and red scores and the player's team, or `Esperando...` when they have no team.
-- Reaching `win_points` broadcasts the winner in chat, restores `game.area` to its match-start snapshot, removes every non-player entity (such as dropped items) from the world, teleports everyone back to `wait.spawn` with the wait inventory, removes everyone from their teams and resets the scores for the next match.
+- Reaching `win_points` broadcasts the winner and final score in chat, restores `game.area` to its match-start snapshot, removes every non-player entity (such as dropped items) from the world, teleports everyone back to `wait.spawn` with the wait inventory, removes everyone from their teams and resets the scores for the next match.
 - Crash recovery using a pristine `world.thetowers.tar.gz` backup restored on startup is still a TODO.
 
 While `game.enabled = false`, all of the above lobby kits, restrictions, scoring, death handling and scoreboard updates are bypassed.

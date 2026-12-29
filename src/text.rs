@@ -15,7 +15,8 @@ pub const DEFAULT_TEXT: &str = r#"# The Towers text and messages
 # Messages support Minecraft color and style codes with '&' or '§':
 #   &0-&f colors, &l bold, &o italic, &n underline, &m strikethrough, &k obfuscated, &r reset
 #   &x&R&R&G&G&B&B hex colors (or §x§R§R§G§G§B§B)
-# Placeholders such as {team}, {version}, {key}, {value} and {error} are replaced at runtime.
+# Placeholders such as {team}, {player}, {blue}, {red}, {version}, {key}, {value} and {error}
+# are replaced at runtime.
 
 [items]
 # Display name of the blue team selection item.
@@ -37,7 +38,9 @@ game_disabled = "&cThe game is currently disabled."
 restoring_map = "&eThe map is being restored. Try again in a moment."
 snapshot_failed = "&cFailed to snapshot game.area: {error}"
 own_cage = "&cYou cannot enter your own cage"
-winner = "&6Team {team} won the game!"
+scored_point = "&aYou scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
+team_scored = "&6{player} scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
+winner = "&6Team {team} won the game! &7Final score: &9Blue {blue} &7- &cRed {red}"
 winner_sender = "&6The Towers"
 
 # /towers command feedback.
@@ -81,6 +84,8 @@ pub struct Messages {
     pub restoring_map: String,
     pub snapshot_failed: String,
     pub own_cage: String,
+    pub scored_point: String,
+    pub team_scored: String,
     pub winner: String,
     pub winner_sender: String,
     pub version: String,
@@ -116,7 +121,14 @@ impl Default for Messages {
             restoring_map: "&eThe map is being restored. Try again in a moment.".into(),
             snapshot_failed: "&cFailed to snapshot game.area: {error}".into(),
             own_cage: "&cYou cannot enter your own cage".into(),
-            winner: "&6Team {team} won the game!".into(),
+            scored_point:
+                "&aYou scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
+                    .into(),
+            team_scored:
+                "&6{player} scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
+                    .into(),
+            winner:
+                "&6Team {team} won the game! &7Final score: &9Blue {blue} &7- &cRed {red}".into(),
             winner_sender: "&6The Towers".into(),
             version: "&fThe Towers plugin version: {version}".into(),
             missing_key: "&cMissing or invalid key.".into(),

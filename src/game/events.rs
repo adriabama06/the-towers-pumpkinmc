@@ -11,7 +11,7 @@ use crate::{geometry::Vec3, state::PluginState, text};
 
 use super::{
     actions::{
-        apply_loadout, finish_game, refresh_all_scoreboards, refresh_scoreboard,
+        announce_score, apply_loadout, finish_game, refresh_all_scoreboards, refresh_scoreboard,
         reset_player_at_spawn, teleport_player,
     },
     rules::{MoveMessage, evaluate_move, wait_spawn_target},
@@ -143,13 +143,17 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
             let _ = event.update(|event| event.cancelled = true);
         }
 
-        if let Some(winner) = outcome.winner {
-            finish_game(&self.state, &server, winner).await;
-            return;
-        }
-
         if outcome.scored.is_some() {
             refresh_all_scoreboards(&self.state, &server);
+        }
+
+        if let (Some(team), Some(scores)) = (outcome.scored, outcome.scores) {
+            announce_score(&server, &player, team, scores, &texts);
+        }
+
+        if let (Some(winner), Some(final_scores)) = (outcome.winner, outcome.scores) {
+            finish_game(&self.state, &server, winner, final_scores).await;
+            return;
         }
 
         if outcome.reset_player {

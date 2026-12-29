@@ -2,7 +2,10 @@
 
 use crate::{config::Config, geometry::Vec3};
 
-use super::{state::GameState, team::Team};
+use super::{
+    state::GameState,
+    team::{Scores, Team},
+};
 
 /// Player-facing message produced by a movement rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +20,8 @@ pub struct MoveOutcome {
     pub teleport_to: Option<TeleportTarget>,
     /// Team that scored a point with this movement.
     pub scored: Option<Team>,
+    /// Scores after this movement scored a point, before any match reset.
+    pub scores: Option<Scores>,
     /// Team that won the game, which resets the match and teleports everyone.
     pub winner: Option<Team>,
     /// Whether the moving player must be reset and receive a fresh loadout.
@@ -178,6 +183,7 @@ pub fn evaluate_move(
     // to their spawn immediately afterwards.
     if !enemy_cage.contains(from) && enemy_cage.contains(to) {
         let score = game.add_point(team);
+        let scores = game.scores();
 
         if score >= config.win_points {
             game.reset();
@@ -185,6 +191,7 @@ pub fn evaluate_move(
             return MoveOutcome {
                 teleport_to: None,
                 scored: Some(team),
+                scores: Some(scores),
                 winner: Some(team),
                 ..MoveOutcome::default()
             };
@@ -193,6 +200,7 @@ pub fn evaluate_move(
         return MoveOutcome {
             teleport_to: Some(team_spawn_target(config, team)),
             scored: Some(team),
+            scores: Some(scores),
             ..MoveOutcome::default()
         };
     }

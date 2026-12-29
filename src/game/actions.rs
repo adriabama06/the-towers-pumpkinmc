@@ -16,7 +16,7 @@ use super::{
     rules::{TeleportTarget, team_spawn_target, wait_spawn_target},
     scoreboard::refresh_player_scoreboard,
     snapshot::MapSnapshot,
-    team::Team,
+    team::{Scores, Team},
 };
 
 /// Result of asking to join a team.
@@ -405,9 +405,41 @@ pub async fn restore_snapshot(snapshot: &MapSnapshot, server: &Server) {
     }
 }
 
-/// Announces the winner, restores `game.area`, teleports everyone to the waiting spawn
-/// and refreshes scores.
-pub async fn finish_game(state: &PluginState, server: &Server, winner: Team) {
+/// Sends the score notification to the scoring player and the other online players.
+pub fn announce_score(server: &Server, scorer: &Player, team: Team, scores: Scores, texts: &Texts) {
+    let player_name = scorer.get_name();
+    let blue = scores.get(Team::Blue).to_string();
+    let red = scores.get(Team::Red).to_string();
+    let team_name = team.display_name();
+
+    let personal = text::render_message(
+        &texts.messages.scored_point,
+        &[("team", team_name), ("blue", &blue), ("red", &red)],
+    );
+    scorer.send_system_message(text::component(&personal), false);
+
+    let broadcast = text::render_message(
+        &texts.messages.team_scored,
+        &[
+            ("player", &player_name),
+            ("team", team_name),
+            ("blue", &blue),
+            ("red", &red),
+        ],
+    );
+
+    for player in server.get_all_players() {
+        if player.get_name() == player_name {
+            continue;
+        }
+
+        player.send_system_message(text::component(&broadcast), false);
+    }
+}
+
+/// Announces the winner and final score, restores `game.area`, teleports everyone to the
+/// waiting spawn and refreshes scores.
+pub async fn finish_game(state: &PluginState, server: &Server, winner: Team, final_scores: Scores) {
     let snapshot = {
         let mut game = state.game.lock().expect("game lock poisoned");
         let snapshot = game.take_map_snapshot();
@@ -426,11 +458,18 @@ pub async fn finish_game(state: &PluginState, server: &Server, winner: Team) {
         (wait_spawn_target(&config), texts)
     };
 
+    let blue = final_scores.get(Team::Blue).to_string();
+    let red = final_scores.get(Team::Red).to_string();
+
     server
         .broadcast_message(
             text::component(&text::render_message(
                 &texts.messages.winner,
-                &[("team", winner.display_name())],
+                &[
+                    ("team", winner.display_name()),
+                    ("blue", &blue),
+                    ("red", &red),
+                ],
             )),
             text::component(&texts.messages.winner_sender),
         )
