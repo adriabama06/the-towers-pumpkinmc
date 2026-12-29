@@ -2,7 +2,7 @@
 
 A from-scratch rewrite of the classic Minecraft minigame **The Towers** for modern Minecraft versions, implemented as a Rust plugin for [PumpkinMC](https://pumpkinmc.org/).
 
-> Current status: **project foundation**. The game mode itself is not implemented yet; for now the plugin only includes TOML configuration support, the `/towers` configuration commands and a quick Pumpkin test server setup.
+> Current status: **playable core game loop**. The plugin includes TOML configuration support, team joins, lobby/arena restrictions, cage scoring, a sidebar scoreboard, win/reset handling and a quick Pumpkin test server setup.
 
 ---
 
@@ -79,31 +79,41 @@ The base plugin already works and focuses on configuration and development diagn
 Pumpkin plugins are sandboxed WebAssembly components, so configuration is handled with native Rust file I/O and **TOML** instead of Bukkit's YAML API. On first load the plugin creates `plugins/data/prueba/config.toml` (inside `.pumpkin/` for the local test server):
 
 ```toml
+# Enables the game mechanics and area restrictions.
+# Set to false while editing the world so nothing is restricted.
+game_enabled = false
+
+# Cuboid players must stay inside while the game is enabled.
+game_area = [[-150, 0, -150], [150, 120, 150]]
+
 win_points = 8
 
 [wait]
 spawn = [0.0, 64.0, 0.0]
-area = [[-10.0, 60.0, -10.0], [10.0, 80.0, 10.0]]
+area = [[-10, 60, -10], [10, 80, 10]]
 
 [teams.blue]
 spawn = [100.0, 64.0, 0.0]
-# Blue team's cage: red players scoring here give a point to red.
-cage = [[95.0, 60.0, -5.0], [105.0, 80.0, 5.0]]
+# Enemy cage Blue must enter to score a point (located at the red base).
+cage = [[-105, 60, 5], [-95, 80, 15]]
 
 [teams.red]
 spawn = [-100.0, 64.0, 0.0]
-# Red team's cage: blue players scoring here give a point to blue.
-cage = [[-105.0, 60.0, -5.0], [-95.0, 80.0, 5.0]]
+# Enemy cage Red must enter to score a point (located at the blue base).
+cage = [[95, 60, -15], [105, 80, -5]]
 ```
 
-- Points are `[x, y, z]` coordinates.
-- Areas are cuboids defined by two opposite corners, in any order; they are normalized to `min` and `max`.
+- Spawn points are floating-point `[x, y, z]` coordinates.
+- `wait.area`, `game_area` and both cages are integer cuboids defined by two opposite block corners, in any order; they are normalized to `min` and `max`. Decimal values in older config files are converted to block coordinates on load.
 - `win_points` must be greater than 0.
+- `game_enabled` is `false` by default: while disabled, no game restrictions, scoring or scoreboard updates are applied so admins can edit the world freely.
+- `game_area` is only enforced while `game_enabled` is `true`.
 - Unknown fields and invalid coordinates are rejected with a clear error.
 - Reading/writing the config requires the `fs.read.data` and `fs.write.data` plugin permissions. `./run-server.sh` pre-approves them for the local test server via `[plugins.overrides.prueba]`.
 
 ### Commands
 
+- `/join <blue|red>`: adds the player to the selected team and teleports them to its spawn (while the game is enabled). Players cannot switch teams after joining; teams reset after a game ends.
 - `/towers`: shows the current plugin version.
 - `/towers config`: shows the currently loaded configuration, one entry per line.
 - `/towers set <key> <value>`: updates a value in `config.toml`, validates it, saves the file and applies it immediately. Comments in the file are preserved.
@@ -111,11 +121,13 @@ cage = [[-105.0, 60.0, -5.0], [-95.0, 80.0, 5.0]]
 
 Valid keys for `/towers set`:
 
+- `game_enabled` — `true` or `false`.
+- `game_area` — same integer cuboid format as the areas below.
 - `win_points` — positive integer, e.g. `8`.
-- `wait.spawn`, `teams.blue.spawn`, `teams.red.spawn` — three coordinates, e.g. `100 64 0` or `100,64,0`.
-- `wait.area`, `teams.blue.cage`, `teams.red.cage` — either two corners (six coordinates), e.g. `100 60 0 120 80 20`, or a corner index (`0` or `1`) followed by three coordinates to edit only that corner, e.g. `0 100 60 0`.
+- `wait.spawn`, `teams.blue.spawn`, `teams.red.spawn` — three coordinates (decimals allowed), e.g. `100 64 0` or `100,64,0`.
+- `wait.area`, `teams.blue.cage`, `teams.red.cage` — integer block coordinates: either two corners (six integers), e.g. `100 60 0 120 80 20`, or a corner index (`0` or `1`) followed by three integers to edit only that corner, e.g. `0 100 60 0`.
 
-Anywhere a point is expected, `player.position` is replaced with the executing player's current coordinates:
+Anywhere a point is expected, `player.position` is replaced with the executing player's current coordinates (floored to integer block coordinates for areas and cages):
 
 ```text
 /towers set teams.blue.spawn player.position
@@ -125,7 +137,24 @@ Anywhere a point is expected, `player.position` is replaced with the executing p
 
 `/towers set` accepts spaces, commas and optional brackets/parentheses around coordinates. `player.position` can only be used by a player, not from the server console.
 
-They use the permission node `prueba:command.towers`.
+`/towers` uses the permission node `prueba:command.towers`; `/join` uses `prueba:command.join`.
+
+### Game rules and scoreboard
+
+While `game_enabled = true`:
+
+- Joining the server teleports the player to `wait.spawn`.
+- Spawn teleports face horizontally (pitch `0`): at a team spawn the player looks away from the center of their own cage, and at `wait.spawn` the player looks toward the midpoint between the blue and red spawns.
+- Players without a team are sent back to `wait.spawn` when they leave `wait.area`.
+- Players on a team are sent to their team spawn when they enter `wait.area`.
+- Players cannot leave `game_area`; leaving sends them to their team spawn, or `wait.spawn` if they are not on a team.
+- Entering the enemy team's cage (the team's configured target cage) awards one point to the player's team and teleports them back to their team spawn. Entering the team's own cage teleports them back to their team spawn without scoring. Staying inside a cage does not award extra points.
+- While the game is enabled, blocks cannot be placed, broken, interacted with, or otherwise modified inside `wait.area` or either team cage.
+- Players cannot change teams after joining with `/join`.
+- The right-side scoreboard shows the blue and red scores and the player's team, or `Esperando...` when they have no team.
+- Reaching `win_points` broadcasts the winner in chat, teleports everyone back to `wait.spawn`, removes everyone from their teams and resets the scores for the next match.
+
+While `game_enabled = false`, all of the above restrictions, scoring and scoreboard updates are bypassed.
 
 ### Quickly testing the plugin
 
@@ -173,10 +202,24 @@ The output is written to `target/wasm32-wasip3/release/prueba.wasm`.
 ├── .cargo/config.toml        # Default wasm32-wasip3 target
 ├── Cargo.toml                # Plugin crate (cdylib)
 ├── src/lib.rs                # Plugin lifecycle and module wiring
-├── src/cmd/mod.rs            # Commands module
-├── src/cmd/towers.rs         # /towers and /towers reload commands
-├── src/config.rs             # TOML config schema, defaults, validation and loading
-├── src/geometry.rs           # Vec3 and Cuboid helpers
+├── src/state.rs              # Shared plugin state
+├── src/cmd/mod.rs            # Permission and command registration
+├── src/cmd/join.rs           # /join team command
+├── src/cmd/towers.rs         # /towers commands (version, config, set, reload)
+├── src/config/mod.rs         # Config loading, saving and public API
+├── src/config/model.rs       # TOML schema, defaults and validation
+├── src/config/edit.rs        # Runtime editing preserving formatting
+├── src/config/tests.rs       # Config tests
+├── src/game/mod.rs           # Game module API and event registration
+├── src/game/team.rs          # Teams and scores
+├── src/game/state.rs         # Match state and reset logic
+├── src/game/rules.rs         # Pure movement, restriction, scoring and facing rules
+├── src/game/scoreboard.rs    # Sidebar rendering for Java and Bedrock
+├── src/game/actions.rs       # Teleport and winner announcement actions
+├── src/game/events.rs        # Pumpkin join, leave and move handlers
+├── src/game/protection.rs    # Block protection event handlers
+├── src/game/tests.rs         # Game logic tests
+├── src/geometry.rs           # Vec3, BlockPos and Cuboid helpers
 ├── run-server.sh             # Builds and starts Pumpkin locally
 ├── scripts/build-plugin.sh   # Rebuilds and copies the .wasm for hot reload
 ├── .gitignore                # Rust.gitignore + local server

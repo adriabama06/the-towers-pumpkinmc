@@ -1,0 +1,341 @@
+//! Runtime editing of `config.toml` preserving comments and formatting.
+
+use toml_edit::{Array, DocumentMut, Item, Table, Value};
+
+use crate::geometry::{BlockPos, Vec3};
+
+/// Keys that can be changed from the `/towers set` command.
+pub const SETTABLE_KEYS: &[&str] = &[
+    "game_enabled",
+    "game_area",
+    "win_points",
+    "wait.spawn",
+    "wait.area",
+    "teams.blue.spawn",
+    "teams.blue.cage",
+    "teams.red.spawn",
+    "teams.red.cage",
+];
+
+/// Returns whether a config key expects integer block coordinates.
+pub fn uses_integer_coordinates(key: &str) -> bool {
+    matches!(
+        key.trim(),
+        "game_area" | "wait.area" | "teams.blue.cage" | "teams.red.cage"
+    )
+}
+
+/// Applies a `/towers set` change to the config text, preserving comments and formatting.
+pub fn update_config_text(contents: &str, key: &str, raw_value: &str) -> Result<String, String> {
+    let mut document: DocumentMut = contents
+        .parse()
+        .map_err(|err| format!("Invalid config file: {err}"))?;
+
+    match key.trim() {
+        "game_enabled" => {
+            let enabled = parse_game_enabled(raw_value)?;
+
+            set_path(&mut document, &["game_enabled"], Value::from(enabled))?;
+        }
+
+        "game_area" => {
+            update_cuboid(&mut document, &["game_area"], raw_value)?;
+        }
+
+        "win_points" => {
+            let points = parse_win_points(raw_value)?;
+
+            set_path(
+                &mut document,
+                &["win_points"],
+                Value::from(i64::from(points)),
+            )?;
+        }
+
+        "wait.spawn" => {
+            let point = parse_point(raw_value)?;
+
+            set_path(
+                &mut document,
+                &["wait", "spawn"],
+                Value::Array(point_array(point)),
+            )?;
+        }
+
+        "wait.area" => {
+            update_cuboid(&mut document, &["wait", "area"], raw_value)?;
+        }
+
+        "teams.blue.spawn" => {
+            let point = parse_point(raw_value)?;
+
+            set_path(
+                &mut document,
+                &["teams", "blue", "spawn"],
+                Value::Array(point_array(point)),
+            )?;
+        }
+
+        "teams.blue.cage" => {
+            update_cuboid(&mut document, &["teams", "blue", "cage"], raw_value)?;
+        }
+
+        "teams.red.spawn" => {
+            let point = parse_point(raw_value)?;
+
+            set_path(
+                &mut document,
+                &["teams", "red", "spawn"],
+                Value::Array(point_array(point)),
+            )?;
+        }
+
+        "teams.red.cage" => {
+            update_cuboid(&mut document, &["teams", "red", "cage"], raw_value)?;
+        }
+
+        other => {
+            return Err(format!(
+                "Unknown config key '{other}'. Valid keys: {}",
+                SETTABLE_KEYS.join(", ")
+            ));
+        }
+    }
+
+    Ok(document.to_string())
+}
+
+fn parse_game_enabled(raw_value: &str) -> Result<bool, String> {
+    match raw_value.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err("game_enabled must be true or false".into()),
+    }
+}
+
+fn parse_win_points(raw_value: &str) -> Result<u32, String> {
+    let points: u32 = raw_value
+        .trim()
+        .parse()
+        .map_err(|_| "win_points must be a positive integer".to_string())?;
+
+    if points == 0 {
+        return Err("win_points must be greater than 0".into());
+    }
+
+    Ok(points)
+}
+
+fn split_number_list(raw_value: &str) -> impl Iterator<Item = &str> {
+    raw_value
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '[' | ']' | '(' | ')'))
+        .filter(|part| !part.is_empty())
+}
+
+fn parse_number_list(raw_value: &str) -> Result<Vec<f64>, String> {
+    let numbers: Result<Vec<f64>, String> = split_number_list(raw_value)
+        .map(|part| {
+            part.parse::<f64>()
+                .map_err(|_| format!("Invalid coordinate '{part}'"))
+        })
+        .collect();
+
+    let numbers = numbers?;
+
+    if numbers.is_empty() {
+        return Err("Value cannot be empty".into());
+    }
+
+    Ok(numbers)
+}
+
+fn parse_integer_list(raw_value: &str) -> Result<Vec<i32>, String> {
+    let numbers: Result<Vec<i32>, String> = split_number_list(raw_value)
+        .map(|part| {
+            part.parse::<i32>()
+                .map_err(|_| format!("Invalid integer coordinate '{part}'"))
+        })
+        .collect();
+
+    let numbers = numbers?;
+
+    if numbers.is_empty() {
+        return Err("Value cannot be empty".into());
+    }
+
+    Ok(numbers)
+}
+
+fn parse_point(raw_value: &str) -> Result<Vec3, String> {
+    let numbers = parse_number_list(raw_value)?;
+
+    let [x, y, z] = numbers.as_slice() else {
+        return Err("A point needs exactly 3 coordinates: x y z".into());
+    };
+
+    make_point(*x, *y, *z)
+}
+
+fn make_point(x: f64, y: f64, z: f64) -> Result<Vec3, String> {
+    let point = Vec3::new(x, y, z);
+
+    if !point.is_finite() {
+        return Err("Point coordinates must be finite numbers".into());
+    }
+
+    Ok(point)
+}
+
+fn update_cuboid(document: &mut DocumentMut, path: &[&str], raw_value: &str) -> Result<(), String> {
+    let current = get_cuboid_corners(document, path)?;
+
+    let corners = parse_cuboid_corners(raw_value, current)?;
+
+    set_path(document, path, Value::Array(cuboid_array(corners)))
+}
+
+fn get_cuboid_corners(document: &DocumentMut, path: &[&str]) -> Result<[BlockPos; 2], String> {
+    let key_path = path.join(".");
+
+    let value = get_value(document, path)?;
+
+    let array = value
+        .as_array()
+        .ok_or_else(|| format!("'{key_path}' must be an array of two corners"))?;
+
+    if array.len() != 2 {
+        return Err(format!("'{key_path}' must contain two corners"));
+    }
+
+    let mut corners = [BlockPos::new(0, 0, 0); 2];
+
+    for (index, item) in array.iter().enumerate() {
+        let inner = item.as_array().ok_or_else(|| {
+            format!("Corner {index} of '{key_path}' must be an array of 3 coordinates")
+        })?;
+
+        if inner.len() != 3 {
+            return Err(format!(
+                "Corner {index} of '{key_path}' must have 3 coordinates"
+            ));
+        }
+
+        let mut numbers = [0.0; 3];
+
+        for (coordinate, value) in inner.iter().enumerate() {
+            numbers[coordinate] = value
+                .as_float()
+                .or_else(|| value.as_integer().map(|integer| integer as f64))
+                .ok_or_else(|| format!("Corner {index} of '{key_path}' must contain numbers"))?;
+        }
+
+        corners[index] = BlockPos::try_from(numbers)
+            .map_err(|err| format!("Corner {index} of '{key_path}': {err}"))?;
+    }
+
+    Ok(corners)
+}
+
+fn parse_cuboid_corners(raw_value: &str, current: [BlockPos; 2]) -> Result<[BlockPos; 2], String> {
+    let numbers = parse_integer_list(raw_value)?;
+
+    match numbers.as_slice() {
+        [x1, y1, z1, x2, y2, z2] => Ok([
+            BlockPos::new(*x1, *y1, *z1),
+            BlockPos::new(*x2, *y2, *z2),
+        ]),
+
+        [index, x, y, z] => {
+            let point = BlockPos::new(*x, *y, *z);
+
+            if *index == 0 {
+                Ok([point, current[1]])
+            } else if *index == 1 {
+                Ok([current[0], point])
+            } else {
+                Err("Corner index must be 0 or 1".into())
+            }
+        }
+
+        _ => Err(
+            "A cuboid needs either 6 integer coordinates (x1 y1 z1 x2 y2 z2) or a corner index (0 or 1) followed by 3 integer coordinates"
+                .into(),
+        ),
+    }
+}
+
+fn point_array(point: Vec3) -> Array {
+    let mut array = Array::new();
+
+    array.push(point.x);
+    array.push(point.y);
+    array.push(point.z);
+
+    array
+}
+
+fn cuboid_array(corners: [BlockPos; 2]) -> Array {
+    let mut array = Array::new();
+
+    array.push(Value::Array(block_pos_array(corners[0])));
+    array.push(Value::Array(block_pos_array(corners[1])));
+
+    array
+}
+
+fn block_pos_array(point: BlockPos) -> Array {
+    let mut array = Array::new();
+
+    array.push(i64::from(point.x));
+    array.push(i64::from(point.y));
+    array.push(i64::from(point.z));
+
+    array
+}
+
+fn get_value<'a>(document: &'a DocumentMut, path: &[&str]) -> Result<&'a Value, String> {
+    let Some((last, sections)) = path.split_last() else {
+        return Err("Empty config key".into());
+    };
+
+    let key_path = path.join(".");
+
+    let mut table: &Table = document.as_table();
+
+    for section in sections {
+        table = table
+            .get(section)
+            .and_then(Item::as_table)
+            .ok_or_else(|| format!("Missing [{section}] table in config file"))?;
+    }
+
+    table
+        .get(last)
+        .and_then(Item::as_value)
+        .ok_or_else(|| format!("Missing '{key_path}' in config file"))
+}
+
+fn set_path(document: &mut DocumentMut, path: &[&str], value: Value) -> Result<(), String> {
+    let Some((last, sections)) = path.split_last() else {
+        return Err("Empty config key".into());
+    };
+
+    let key_path = path.join(".");
+
+    let mut table: &mut Table = document.as_table_mut();
+
+    for section in sections {
+        table = table
+            .get_mut(section)
+            .and_then(Item::as_table_mut)
+            .ok_or_else(|| format!("Missing [{section}] table in config file"))?;
+    }
+
+    let item = table
+        .get_mut(last)
+        .ok_or_else(|| format!("Missing '{key_path}' in config file"))?;
+
+    *item = Item::Value(value);
+
+    Ok(())
+}

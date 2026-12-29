@@ -1,27 +1,23 @@
 //! The Towers plugin for Pumpkin.
 //!
-//! Currently provides the TOML configuration infrastructure and the `/towers`
-//! commands, including `/towers reload` to reload the config at runtime.
+//! Provides the TOML configuration infrastructure, the `/towers` and `/join`
+//! commands, player restrictions, cage scoring and the sidebar scoreboard.
 
 mod cmd;
 mod config;
+mod game;
 mod geometry;
+mod state;
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
-use config::Config;
+use game::GameState;
 use pumpkin_plugin_api::{
     Context, Plugin, PluginMetadata,
-    permission::{Permission, PermissionDefault},
     permissions::{FS_READ_DATA, FS_WRITE_DATA},
 };
+use state::PluginState;
 use tracing::{error, info};
-
-/// State shared by the commands that read or reload the configuration.
-pub(crate) struct PluginState {
-    pub(crate) config: RwLock<Config>,
-    pub(crate) data_folder: String,
-}
 
 struct PruebaPlugin;
 
@@ -57,24 +53,14 @@ impl Plugin for PruebaPlugin {
 
         let state = Arc::new(PluginState {
             config: RwLock::new(loaded_config),
+            game: Mutex::new(GameState::default()),
             data_folder,
         });
 
-        context.register_permission(&Permission {
-            node: cmd::towers::PERMISSION_NODE.into(),
-            description: "Allows running the /towers command".into(),
-            default: PermissionDefault::Allow,
-            children: Vec::new(),
-        })?;
+        cmd::register(&context, Arc::clone(&state)).await?;
+        game::register_handlers(&context, state);
 
-        context
-            .register_command(
-                cmd::towers::command(state),
-                cmd::towers::PERMISSION_NODE.to_string(),
-            )
-            .await;
-
-        info!("Prueba plugin loaded: /towers command available.");
+        info!("Prueba plugin loaded: /towers and /join commands available.");
 
         Ok(())
     }

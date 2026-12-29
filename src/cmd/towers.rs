@@ -13,7 +13,7 @@ use pumpkin_plugin_api::{
 };
 use tracing::{error, info};
 
-use crate::{PluginState, config};
+use crate::{config, state::PluginState};
 
 /// Permission required to run `/towers`.
 pub const PERMISSION_NODE: &str = "prueba:command.towers";
@@ -91,7 +91,7 @@ impl CommandHandler for TowersSetCommand {
     async fn handle(
         &self,
         sender: CommandSender,
-        _server: Server,
+        server: Server,
         args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         let key = match args.get_value("key") {
@@ -123,7 +123,18 @@ impl CommandHandler for TowersSetCommand {
 
             let (x, y, z) = player.get_position();
 
-            value = value.replace("player.position", &format!("{x} {y} {z}"));
+            let replacement = if config::uses_integer_coordinates(&key) {
+                format!(
+                    "{} {} {}",
+                    x.floor() as i64,
+                    y.floor() as i64,
+                    z.floor() as i64
+                )
+            } else {
+                format!("{x} {y} {z}")
+            };
+
+            value = value.replace("player.position", &replacement);
         }
 
         let data_folder = &self.state.data_folder;
@@ -133,6 +144,8 @@ impl CommandHandler for TowersSetCommand {
                 let summary = new_config.summary();
 
                 *self.state.config.write().expect("config lock poisoned") = new_config;
+
+                crate::game::refresh_all_scoreboards(&self.state, &server);
 
                 info!("Updated configuration '{key}' to '{value}'");
 
@@ -164,7 +177,7 @@ impl CommandHandler for TowersReloadCommand {
     async fn handle(
         &self,
         sender: CommandSender,
-        _server: Server,
+        server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         let data_folder = &self.state.data_folder;
@@ -174,6 +187,8 @@ impl CommandHandler for TowersReloadCommand {
                 let summary = new_config.summary();
 
                 *self.state.config.write().expect("config lock poisoned") = new_config;
+
+                crate::game::refresh_all_scoreboards(&self.state, &server);
 
                 info!(
                     "Reloaded configuration from {data_folder}/{}: {summary}",
