@@ -3,12 +3,14 @@
 use std::collections::BTreeSet;
 
 use pumpkin_plugin_api::{
-    ItemStack, ItemStackExt, Player, Server, TextComponent, data_components::DataComponent,
-    world::EquipmentSlot,
+    ItemStack, ItemStackExt, Player, Server, data_components::DataComponent, world::EquipmentSlot,
 };
 use tracing::{error, info};
 
-use crate::state::PluginState;
+use crate::{
+    state::PluginState,
+    text::{self, Texts},
+};
 
 use super::{
     rules::{TeleportTarget, team_spawn_target, wait_spawn_target},
@@ -34,15 +36,17 @@ pub enum JoinError {
 }
 
 impl JoinError {
-    pub fn message(&self) -> String {
+    pub fn message(&self, texts: &Texts) -> String {
         match self {
-            Self::Disabled => "The game is currently disabled.".to_string(),
-            Self::RestoringMap => "The map is being restored. Try again in a moment.".to_string(),
-            Self::TeamChangeNotAllowed(team) => format!(
-                "You are already on the {} team and cannot change teams.",
-                team.display_name()
+            Self::Disabled => texts.messages.game_disabled.clone(),
+            Self::RestoringMap => texts.messages.restoring_map.clone(),
+            Self::TeamChangeNotAllowed(team) => text::render_message(
+                &texts.messages.team_change_not_allowed,
+                &[("team", team.display_name())],
             ),
-            Self::SnapshotFailed(err) => format!("Failed to snapshot game.area: {err}"),
+            Self::SnapshotFailed(err) => {
+                text::render_message(&texts.messages.snapshot_failed, &[("error", err)])
+            }
         }
     }
 }
@@ -113,36 +117,46 @@ pub async fn apply_team_loadout(player: &Player, team: Team) {
     }
 }
 
-/// Clears the player and gives the lobby team selection items in hotbar slots 4 and 6.
-pub async fn apply_wait_loadout(player: &Player) {
+async fn lobby_item(item: &str, display_name: &str) -> ItemStack {
+    let stack = ItemStack::of(item, 1);
+    stack
+        .set_custom_name(Some(text::item_name_component(display_name)))
+        .await;
+    stack
+}
+
+/// Clears the player and gives the configured lobby team selection items in hotbar slots 4 and 6.
+pub async fn apply_wait_loadout(player: &Player, texts: &Texts) {
     reset_player_state(player).await;
+
+    let blue = lobby_item("blue_concrete", &texts.items.blue).await;
+    let red = lobby_item("red_concrete", &texts.items.red).await;
 
     // Blue goes in hotbar slot 4 and red in slot 6; players are free to move them later.
     player
-        .set_inventory_item(
-            Team::Blue.lobby_slot(),
-            Some(ItemStack::of("blue_concrete", 1)),
-        )
+        .set_inventory_item(Team::Blue.lobby_slot(), Some(blue))
         .await;
     player
-        .set_inventory_item(
-            Team::Red.lobby_slot(),
-            Some(ItemStack::of("red_concrete", 1)),
-        )
+        .set_inventory_item(Team::Red.lobby_slot(), Some(red))
         .await;
 }
 
 /// Applies the wait-area kit for unassigned players or team armor for assigned players.
-pub async fn apply_loadout(player: &Player, team: Option<Team>) {
+pub async fn apply_loadout(player: &Player, team: Option<Team>, texts: &Texts) {
     match team {
         Some(team) => apply_team_loadout(player, team).await,
-        None => apply_wait_loadout(player).await,
+        None => apply_wait_loadout(player, texts).await,
     }
 }
 
 /// Clears, resets, equips the matching loadout and teleports the player to `target`.
-pub async fn reset_player_at_spawn(player: &Player, team: Option<Team>, target: TeleportTarget) {
-    apply_loadout(player, team).await;
+pub async fn reset_player_at_spawn(
+    player: &Player,
+    team: Option<Team>,
+    target: TeleportTarget,
+    texts: &Texts,
+) {
+    apply_loadout(player, team, texts).await;
     teleport_player(player, target).await;
 }
 
@@ -210,7 +224,9 @@ pub async fn join_team(
     }?;
 
     if join_result == JoinOutcome::Joined {
-        reset_player_at_spawn(player, Some(team), target).await;
+        let texts = state.texts.read().expect("texts lock poisoned").clone();
+
+        reset_player_at_spawn(player, Some(team), target, &texts).await;
         refresh_all_scoreboards(state, server);
     }
 
@@ -246,9 +262,14 @@ pub fn respawn_target(
 
 /// Respawns the player immediately with the same cleanup/teleport/equip flow as leaving
 /// `game.area`.
-pub async fn respawn_player(player: &Player, team: Option<Team>, target: TeleportTarget) {
+pub async fn respawn_player(
+    player: &Player,
+    team: Option<Team>,
+    target: TeleportTarget,
+    texts: &Texts,
+) {
     player.respawn().await;
-    reset_player_at_spawn(player, team, target).await;
+    reset_player_at_spawn(player, team, target, texts).await;
 }
 
 /// Keeps a waiting-area player at full health, food and saturation.
@@ -398,22 +419,26 @@ pub async fn finish_game(state: &PluginState, server: &Server, winner: Team) {
         snapshot
     };
 
+    let (wait_target, texts) = {
+        let config = state.config.read().expect("config lock poisoned");
+        let texts = state.texts.read().expect("texts lock poisoned").clone();
+
+        (wait_spawn_target(&config), texts)
+    };
+
     server
         .broadcast_message(
-            TextComponent::text(&format!("Team {} won the game!", winner.display_name())),
-            TextComponent::text("The Towers"),
+            text::component(&text::render_message(
+                &texts.messages.winner,
+                &[("team", winner.display_name())],
+            )),
+            text::component(&texts.messages.winner_sender),
         )
         .await;
 
-    let wait_target = {
-        let config = state.config.read().expect("config lock poisoned");
-
-        wait_spawn_target(&config)
-    };
-
     // Move everyone out of the arena and restore the lobby kit before restoring blocks.
     for player in server.get_all_players() {
-        reset_player_at_spawn(&player, None, wait_target).await;
+        reset_player_at_spawn(&player, None, wait_target, &texts).await;
     }
 
     if let Some(snapshot) = snapshot {

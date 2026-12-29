@@ -1,7 +1,7 @@
 use super::{
     rules::{
-        MoveOutcome, are_teammates, evaluate_move, is_protected_position, is_wait_area_position,
-        team_spawn_target, wait_spawn_target,
+        MoveMessage, MoveOutcome, are_teammates, evaluate_move, is_protected_position,
+        is_wait_area_position, team_spawn_target, wait_spawn_target,
     },
     scoreboard::scoreboard_lines,
     state::GameState,
@@ -272,7 +272,7 @@ fn entering_own_team_cage_returns_to_spawn_without_scoring() {
         outcome.teleport_to,
         Some(team_spawn_target(&config, Team::Blue))
     );
-    assert_eq!(outcome.message, Some("You cannot enter your own cage"));
+    assert_eq!(outcome.message, Some(MoveMessage::OwnCage));
     assert_eq!(state.scores(), Scores::default());
 }
 

@@ -13,7 +13,7 @@ use pumpkin_plugin_api::{
 };
 use tracing::{error, info};
 
-use crate::{config, state::PluginState};
+use crate::{config, state::PluginState, text};
 
 /// Permission required to run `/towers`.
 pub const PERMISSION_NODE: &str = "prueba:command.towers";
@@ -38,13 +38,17 @@ pub fn command(state: Arc<PluginState>) -> Command {
     );
 
     Command::new(&["towers".to_string()], "The Towers plugin commands.")
-        .execute(TowersVersionCommand)
+        .execute(TowersVersionCommand {
+            state: Arc::clone(&state),
+        })
         .then(config_node)
         .then(reload)
         .then(set)
 }
 
-struct TowersVersionCommand;
+struct TowersVersionCommand {
+    state: Arc<PluginState>,
+}
 
 impl CommandHandler for TowersVersionCommand {
     async fn handle(
@@ -53,10 +57,18 @@ impl CommandHandler for TowersVersionCommand {
         _server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
-        sender.send_message(TextComponent::text(&format!(
-            "The Towers plugin version: {}",
-            env!("CARGO_PKG_VERSION")
-        )));
+        let texts = self
+            .state
+            .texts
+            .read()
+            .expect("texts lock poisoned")
+            .clone();
+        let message = text::render_message(
+            &texts.messages.version,
+            &[("version", env!("CARGO_PKG_VERSION"))],
+        );
+
+        sender.send_message(text::component(&message));
 
         Ok(1)
     }
@@ -94,12 +106,19 @@ impl CommandHandler for TowersSetCommand {
         server: Server,
         args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
+        let texts = self
+            .state
+            .texts
+            .read()
+            .expect("texts lock poisoned")
+            .clone();
+
         let key = match args.get_value("key") {
             Arg::Simple(value) => value,
 
             _ => {
-                return Err(CommandError::CommandFailed(TextComponent::text(
-                    "Missing or invalid key.",
+                return Err(CommandError::CommandFailed(text::component(
+                    &texts.messages.missing_key,
                 )));
             }
         };
@@ -108,16 +127,16 @@ impl CommandHandler for TowersSetCommand {
             Arg::Simple(value) => value,
 
             _ => {
-                return Err(CommandError::CommandFailed(TextComponent::text(
-                    "Missing or invalid value.",
+                return Err(CommandError::CommandFailed(text::component(
+                    &texts.messages.missing_value,
                 )));
             }
         };
 
         if value.contains("player.position") {
             let Some(player) = sender.as_player() else {
-                return Err(CommandError::CommandFailed(TextComponent::text(
-                    "player.position can only be used by a player.",
+                return Err(CommandError::CommandFailed(text::component(
+                    &texts.messages.player_position_only,
                 )));
             };
 
@@ -149,7 +168,11 @@ impl CommandHandler for TowersSetCommand {
 
                 info!("Updated configuration '{key}' to '{value}'");
 
-                sender.send_message(TextComponent::text(&format!("Updated {key} = {value}")));
+                let message = text::render_message(
+                    &texts.messages.updated,
+                    &[("key", &key), ("value", &value)],
+                );
+                sender.send_message(text::component(&message));
 
                 for line in summary.split(" | ") {
                     sender.send_message(TextComponent::text(line));
@@ -161,9 +184,9 @@ impl CommandHandler for TowersSetCommand {
             Err(err) => {
                 error!("Failed to update configuration: {err}");
 
-                Err(CommandError::CommandFailed(TextComponent::text(&format!(
-                    "Failed to update configuration: {err}"
-                ))))
+                let message =
+                    text::render_message(&texts.messages.update_failed, &[("error", &err)]);
+                Err(CommandError::CommandFailed(text::component(&message)))
             }
         }
     }
@@ -181,21 +204,31 @@ impl CommandHandler for TowersReloadCommand {
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         let data_folder = &self.state.data_folder;
+        let previous_texts = self
+            .state
+            .texts
+            .read()
+            .expect("texts lock poisoned")
+            .clone();
+        let config_result = config::load(data_folder);
+        let text_result = text::load(data_folder);
 
-        match config::load(data_folder) {
-            Ok(new_config) => {
+        match (config_result, text_result) {
+            (Ok(new_config), Ok(new_texts)) => {
                 let summary = new_config.summary();
 
                 *self.state.config.write().expect("config lock poisoned") = new_config;
+                *self.state.texts.write().expect("texts lock poisoned") = new_texts.clone();
 
                 crate::game::refresh_all_scoreboards(&self.state, &server);
 
                 info!(
-                    "Reloaded configuration from {data_folder}/{}: {summary}",
-                    config::CONFIG_FILE_NAME
+                    "Reloaded configuration and texts from {data_folder}/{} and {}: {summary}",
+                    config::CONFIG_FILE_NAME,
+                    text::TEXT_FILE_NAME
                 );
 
-                sender.send_message(TextComponent::text("Configuration reloaded:"));
+                sender.send_message(text::component(&new_texts.messages.config_reloaded));
 
                 for line in summary.split(" | ") {
                     sender.send_message(TextComponent::text(line));
@@ -204,12 +237,14 @@ impl CommandHandler for TowersReloadCommand {
                 Ok(1)
             }
 
-            Err(err) => {
-                error!("Failed to reload configuration: {err}");
+            (Err(err), _) | (_, Err(err)) => {
+                error!("Failed to reload configuration or texts: {err}");
 
-                Err(CommandError::CommandFailed(TextComponent::text(&format!(
-                    "Failed to reload configuration: {err}"
-                ))))
+                let message = text::render_message(
+                    &previous_texts.messages.reload_failed,
+                    &[("error", &err)],
+                );
+                Err(CommandError::CommandFailed(text::component(&message)))
             }
         }
     }

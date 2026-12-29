@@ -13,7 +13,7 @@
 - `.cargo/config.toml` defaults to `wasm32-wasip3`; release output is `target/wasm32-wasip3/release/prueba.wasm`.
 - Verify changes with `cargo fmt --check`, `cargo test --target x86_64-unknown-linux-gnu --lib`, then `cargo build --release`.
 - Tests need the explicit host target because the default target is wasm. Focused test example: `cargo test --target x86_64-unknown-linux-gnu --lib game::tests::leaving_game_area...`.
-- Pure logic tests live in `src/game/tests.rs` and `src/config/tests.rs`; add rule/config coverage there instead of trying to unit-test host event plumbing.
+- Pure logic tests live in `src/game/tests.rs`, `src/config/tests.rs` and `src/text.rs`; add rule/config/text coverage there instead of trying to unit-test host event plumbing.
 
 ## Local Pumpkin testing
 
@@ -26,6 +26,7 @@
 
 - `src/lib.rs`: plugin lifecycle (`on_load`/`on_unload`, async), state creation and handler/command registration. `on_unload` only logs and must not restore match snapshots: graceful `stop` invokes it, while snapshots are restored only on match finish; crash recovery is a TODO.
 - `src/config/`: `model.rs` schema/defaults/validation (`#[serde(deny_unknown_fields)]`), `edit.rs` comment-preserving `toml_edit` updates, `mod.rs` file load/save. Legacy root key `game_enabled` is rejected; `game.enabled` (default `false`) must bypass all kits, restrictions, death handling, scoring and scoreboard updates.
+- `src/text.rs`: `text.toml` schema/defaults, `&`/`§` legacy color parsing (`TextComponent::from_legacy_string` after normalizing `&`), `{placeholder}` rendering, and custom lobby item names. Keep all player-facing chat messages in `text.toml` via `PluginState::texts`; `/towers reload` reloads both `config.toml` and `text.toml`.
 - `src/game/rules.rs` holds pure movement/scoring/protection/facing rules; `state.rs` match state; `actions.rs` shared server actions (`reset_player_state`, `apply_loadout`, `join_team`, `respawn_player`, snapshot restore, `finish_game`); `events.rs`, `lobby.rs`, `combat.rs` and `protection.rs` are event adapters registered in `game::register_handlers`.
 - `/join` and right-clicking lobby concrete both go through `game::join_team` in `actions.rs`; keep them sharing team-change checks, snapshot capture, teleport and loadout behavior.
 - Every new game event handler must respect the `game.enabled = false` bypass (config/admin commands and scoreboard refresh are separate).

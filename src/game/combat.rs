@@ -126,9 +126,16 @@ impl EventHandler<PlayerDeathEvent> for CombatHandler {
             return;
         };
 
+        let texts = self
+            .state
+            .texts
+            .read()
+            .expect("texts lock poisoned")
+            .clone();
+
         // Cancelling the event skips the death screen, inventory drops and death message.
         let _ = event.update(|event| event.cancelled = true);
-        respawn_player(&data.player, team, target).await;
+        respawn_player(&data.player, team, target, &texts).await;
     }
 }
 

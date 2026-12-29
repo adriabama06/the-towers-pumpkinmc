@@ -9,12 +9,12 @@ use pumpkin_plugin_api::{
         StringType,
     },
     commands::CommandHandler,
-    text::TextComponent,
 };
 
 use crate::{
     game::{JoinOutcome, Team, join_team},
     state::PluginState,
+    text,
 };
 
 /// Permission required to run `/join`.
@@ -38,49 +38,60 @@ impl CommandHandler for JoinCommand {
         server: Server,
         args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
+        let texts = self
+            .state
+            .texts
+            .read()
+            .expect("texts lock poisoned")
+            .clone();
+
         let team_name = match args.get_value("team") {
             Arg::Simple(value) => value,
 
             _ => {
-                return Err(CommandError::CommandFailed(TextComponent::text(
-                    "Missing or invalid team.",
+                return Err(CommandError::CommandFailed(text::component(
+                    &texts.messages.missing_team,
                 )));
             }
         };
 
         let Some(team) = Team::parse(&team_name) else {
-            return Err(CommandError::CommandFailed(TextComponent::text(
-                "Unknown team. Use '/join blue' or '/join red'.",
+            return Err(CommandError::CommandFailed(text::component(
+                &texts.messages.unknown_team,
             )));
         };
 
         let Some(player) = sender.as_player() else {
-            return Err(CommandError::CommandFailed(TextComponent::text(
-                "Only players can join a team.",
+            return Err(CommandError::CommandFailed(text::component(
+                &texts.messages.players_only,
             )));
         };
 
         match join_team(&self.state, &server, &player, team).await {
             Ok(JoinOutcome::Joined) => {
-                sender.send_message(TextComponent::text(&format!(
-                    "You joined the {} team.",
-                    team.display_name()
-                )));
+                let message = text::render_message(
+                    &texts.messages.joined_team,
+                    &[("team", team.display_name())],
+                );
+
+                sender.send_message(text::component(&message));
 
                 Ok(1)
             }
 
             Ok(JoinOutcome::AlreadyOnTeam(current_team)) => {
-                sender.send_message(TextComponent::text(&format!(
-                    "You are already on the {} team.",
-                    current_team.display_name()
-                )));
+                let message = text::render_message(
+                    &texts.messages.already_on_team,
+                    &[("team", current_team.display_name())],
+                );
+
+                sender.send_message(text::component(&message));
 
                 Ok(1)
             }
 
-            Err(err) => Err(CommandError::CommandFailed(TextComponent::text(
-                &err.message(),
+            Err(err) => Err(CommandError::CommandFailed(text::component(
+                &err.message(&texts),
             ))),
         }
     }

@@ -3,14 +3,14 @@
 use std::sync::Arc;
 
 use pumpkin_plugin_api::{
-    Context, EventPriority, Player, Server, TextComponent,
+    Context, EventPriority, Player, Server,
     events::{
         EventHandler, EventRef, InventoryClickEvent, PlayerDropItemEvent, PlayerInteractEvent,
     },
     events_wit::{ClickType, InteractAction},
 };
 
-use crate::{geometry::Vec3, state::PluginState};
+use crate::{geometry::Vec3, state::PluginState, text};
 
 use super::{
     actions::{JoinOutcome, join_team},
@@ -117,22 +117,27 @@ impl EventHandler<PlayerInteractEvent> for LobbyHandler {
 
         let _ = event.update(|event| event.cancelled = true);
 
+        let texts = self
+            .state
+            .texts
+            .read()
+            .expect("texts lock poisoned")
+            .clone();
         let message = match join_team(&self.state, &server, player, team).await {
-            Ok(JoinOutcome::Joined) => {
-                format!("You joined the {} team.", team.display_name())
-            }
+            Ok(JoinOutcome::Joined) => text::render_message(
+                &texts.messages.joined_team,
+                &[("team", team.display_name())],
+            ),
 
-            Ok(JoinOutcome::AlreadyOnTeam(current_team)) => {
-                format!(
-                    "You are already on the {} team.",
-                    current_team.display_name()
-                )
-            }
+            Ok(JoinOutcome::AlreadyOnTeam(current_team)) => text::render_message(
+                &texts.messages.already_on_team,
+                &[("team", current_team.display_name())],
+            ),
 
-            Err(err) => err.message(),
+            Err(err) => err.message(&texts),
         };
 
-        player.send_system_message(TextComponent::text(&message), false);
+        player.send_system_message(text::component(&message), false);
     }
 }
 

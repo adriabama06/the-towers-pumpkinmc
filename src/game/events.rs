@@ -3,18 +3,18 @@
 use std::sync::Arc;
 
 use pumpkin_plugin_api::{
-    Player, Server, TextComponent,
+    Player, Server,
     events::{EventHandler, EventRef, PlayerJoinEvent, PlayerLeaveEvent, PlayerMoveEvent},
 };
 
-use crate::{geometry::Vec3, state::PluginState};
+use crate::{geometry::Vec3, state::PluginState, text};
 
 use super::{
     actions::{
         apply_loadout, finish_game, refresh_all_scoreboards, refresh_scoreboard,
         reset_player_at_spawn, teleport_player,
     },
-    rules::{evaluate_move, wait_spawn_target},
+    rules::{MoveMessage, evaluate_move, wait_spawn_target},
 };
 
 /// Handles players joining the server.
@@ -43,14 +43,23 @@ impl EventHandler<PlayerJoinEvent> for JoinHandler {
             .expect("game lock poisoned")
             .remove_player(&name);
 
-        let wait_target = {
+        let (wait_target, texts) = {
             let config = self.state.config.read().expect("config lock poisoned");
+            let texts = self
+                .state
+                .texts
+                .read()
+                .expect("texts lock poisoned")
+                .clone();
 
-            config.game.enabled.then(|| wait_spawn_target(&config))
+            (
+                config.game.enabled.then(|| wait_spawn_target(&config)),
+                texts,
+            )
         };
 
         if let Some(target) = wait_target {
-            reset_player_at_spawn(&player, None, target).await;
+            reset_player_at_spawn(&player, None, target, &texts).await;
         }
 
         refresh_scoreboard(&self.state, &player);
@@ -110,18 +119,24 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
         let player: Player = data.player;
         let name = player.get_name();
 
-        let (outcome, team) = {
+        let (outcome, team, texts) = {
             let config = self.state.config.read().expect("config lock poisoned");
 
             if !config.game.enabled {
                 return;
             }
 
+            let texts = self
+                .state
+                .texts
+                .read()
+                .expect("texts lock poisoned")
+                .clone();
             let mut game = self.state.game.lock().expect("game lock poisoned");
             let team = game.team_of(&name);
             let outcome = evaluate_move(&config, &mut game, &name, from, to);
 
-            (outcome, team)
+            (outcome, team, texts)
         };
 
         if outcome.reset_player || outcome.teleport_to.is_some() || outcome.winner.is_some() {
@@ -138,7 +153,7 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
         }
 
         if outcome.reset_player {
-            apply_loadout(&player, team).await;
+            apply_loadout(&player, team, &texts).await;
         }
 
         if let Some(target) = outcome.teleport_to {
@@ -146,7 +161,11 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
         }
 
         if let Some(message) = outcome.message {
-            player.send_system_message(TextComponent::text(message), false);
+            let template = match message {
+                MoveMessage::OwnCage => &texts.messages.own_cage,
+            };
+
+            player.send_system_message(text::component(template), false);
         }
     }
 }

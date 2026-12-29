@@ -117,13 +117,50 @@ cage = [[95, 60, -15], [105, 80, -5]]
 - Unknown fields and invalid coordinates are rejected with a clear error.
 - Reading/writing the config requires the `fs.read.data` and `fs.write.data` plugin permissions. `./run-server.sh` pre-approves them for the local test server via `[plugins.overrides.prueba]`.
 
+### Texts and messages
+
+On first load the plugin also creates `plugins/data/prueba/text.toml` with the item names and player messages:
+
+```toml
+[items]
+blue = "&9Join Blue Team"
+red = "&cJoin Red Team"
+
+[messages]
+joined_team = "&aYou joined the {team} team."
+already_on_team = "&eYou are already on the {team} team."
+team_change_not_allowed = "&cYou are already on the {team} team and cannot change teams."
+missing_team = "&cMissing or invalid team."
+unknown_team = "&cUnknown team. Use '/join blue' or '/join red'."
+players_only = "&cOnly players can join a team."
+game_disabled = "&cThe game is currently disabled."
+restoring_map = "&eThe map is being restored. Try again in a moment."
+snapshot_failed = "&cFailed to snapshot game.area: {error}"
+own_cage = "&cYou cannot enter your own cage"
+winner = "&6Team {team} won the game!"
+winner_sender = "&6The Towers"
+version = "&fThe Towers plugin version: {version}"
+missing_key = "&cMissing or invalid key."
+missing_value = "&cMissing or invalid value."
+player_position_only = "&cplayer.position can only be used by a player."
+updated = "&aUpdated {key} = {value}"
+update_failed = "&cFailed to update configuration: {error}"
+config_reloaded = "&aConfiguration and texts reloaded:"
+reload_failed = "&cFailed to reload configuration or texts: {error}"
+```
+
+- `items.blue` and `items.red` are the display names of the two lobby concrete items.
+- All messages are in English and support Minecraft color/style codes with either `&` or `§` (`&0`-`&f`, `&l`, `&o`, `&n`, `&m`, `&k`, `&r`, and `&x&R&R&G&G&B&B` hex colors).
+- Placeholders such as `{team}`, `{version}`, `{key}`, `{value}` and `{error}` are replaced at runtime.
+- Unknown fields are rejected; missing fields fall back to the built-in defaults.
+
 ### Commands
 
 - `/join <blue|red>`: adds the player to the selected team and teleports them to its spawn (while the game is enabled). Players cannot switch teams after joining; teams reset after a game ends.
 - `/towers`: shows the current plugin version.
 - `/towers config`: shows the currently loaded configuration, one entry per line.
 - `/towers set <key> <value>`: updates a value in `config.toml`, validates it, saves the file and applies it immediately. Comments in the file are preserved.
-- `/towers reload`: reloads `config.toml` at runtime; keeps the previous config if the new file is invalid.
+- `/towers reload`: reloads `config.toml` and `text.toml` at runtime; keeps the previous files if either one is invalid.
 
 Valid keys for `/towers set`:
 
@@ -224,6 +261,7 @@ The output is written to `target/wasm32-wasip3/release/prueba.wasm`.
 ├── src/config/model.rs       # TOML schema, defaults and validation
 ├── src/config/edit.rs        # Runtime editing preserving formatting
 ├── src/config/tests.rs       # Config tests
+├── src/text.rs               # text.toml schema, defaults, colors and placeholders
 ├── src/game/mod.rs           # Game module API and event registration
 ├── src/game/team.rs          # Teams and scores
 ├── src/game/state.rs         # Match state and reset logic

@@ -4,8 +4,11 @@ use crate::{config::Config, geometry::Vec3};
 
 use super::{state::GameState, team::Team};
 
-/// Message shown when a player enters their own team's cage.
-pub const OWN_CAGE_MESSAGE: &str = "You cannot enter your own cage";
+/// Player-facing message produced by a movement rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveMessage {
+    OwnCage,
+}
 
 /// Result of evaluating a player's movement against the current game rules.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -19,7 +22,7 @@ pub struct MoveOutcome {
     /// Whether the moving player must be reset and receive a fresh loadout.
     pub reset_player: bool,
     /// Optional system message to send to the moving player.
-    pub message: Option<&'static str>,
+    pub message: Option<MoveMessage>,
 }
 
 /// Where to teleport a player and which way they should face.
@@ -199,7 +202,7 @@ pub fn evaluate_move(
     if !own_cage.contains(from) && own_cage.contains(to) {
         return MoveOutcome {
             teleport_to: Some(team_spawn_target(config, team)),
-            message: Some(OWN_CAGE_MESSAGE),
+            message: Some(MoveMessage::OwnCage),
             ..MoveOutcome::default()
         };
     }

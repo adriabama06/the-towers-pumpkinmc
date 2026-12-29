@@ -8,6 +8,7 @@ mod config;
 mod game;
 mod geometry;
 mod state;
+mod text;
 
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -51,8 +52,16 @@ impl Plugin for PruebaPlugin {
             loaded_config.summary()
         );
 
+        let loaded_texts = text::load(&data_folder).map_err(|err| {
+            error!("Failed to load texts: {err}");
+            err
+        })?;
+
+        info!("Loaded texts from {data_folder}/{}", text::TEXT_FILE_NAME);
+
         let state = Arc::new(PluginState {
             config: RwLock::new(loaded_config),
+            texts: RwLock::new(loaded_texts),
             game: Mutex::new(GameState::default()),
             data_folder,
         });
