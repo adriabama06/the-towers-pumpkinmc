@@ -8,7 +8,7 @@ use super::{
     team::{Scores, Team},
 };
 
-use crate::{config::Config, geometry::Vec3};
+use crate::{config::Config, geometry::Vec3, text::Texts};
 
 fn test_config() -> Config {
     let mut config = crate::config::parse(crate::config::DEFAULT_CONFIG).expect("default config");
@@ -436,22 +436,40 @@ fn detects_players_on_the_same_team() {
 
 #[test]
 fn scoreboard_shows_scores_and_current_team() {
+    let texts = Texts::default();
     let scores = Scores { blue: 3, red: 5 };
 
     assert_eq!(
-        scoreboard_lines(scores, None),
+        scoreboard_lines(&texts, scores, None),
         [
-            "Blue: 3".to_string(),
-            "Red: 5".to_string(),
-            "Team: Esperando...".to_string(),
+            "&9Blue: &f3".to_string(),
+            "&cRed: &f5".to_string(),
+            "&7Team: &fNot on a team".to_string(),
         ]
     );
     assert_eq!(
-        scoreboard_lines(scores, Some(Team::Red)),
+        scoreboard_lines(&texts, scores, Some(Team::Red)),
         [
-            "Blue: 3".to_string(),
-            "Red: 5".to_string(),
-            "Team: Red".to_string(),
+            "&9Blue: &f3".to_string(),
+            "&cRed: &f5".to_string(),
+            "&7Team: &fRed".to_string(),
         ]
+    );
+}
+
+#[test]
+fn scoreboard_lines_use_custom_texts_and_placeholders() {
+    let mut texts = Texts::default();
+    texts.scoreboard.waiting = "Waiting".into();
+    texts.scoreboard.lines = vec!["B={blue} R={red}".into(), "You: {team}".into()];
+    let scores = Scores { blue: 1, red: 7 };
+
+    assert_eq!(
+        scoreboard_lines(&texts, scores, None),
+        ["B=1 R=7".to_string(), "You: Waiting".to_string()]
+    );
+    assert_eq!(
+        scoreboard_lines(&texts, scores, Some(Team::Blue)),
+        ["B=1 R=7".to_string(), "You: Blue".to_string()]
     );
 }

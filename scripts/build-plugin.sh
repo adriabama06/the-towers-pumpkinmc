@@ -11,6 +11,6 @@ cd "$ROOT"
 cargo build --release
 
 mkdir -p "$SERVER_DIR/plugins"
-cp "$BUILD_DIR/prueba.wasm" "$SERVER_DIR/plugins/prueba.wasm"
+cp "$BUILD_DIR/thetowers.wasm" "$SERVER_DIR/plugins/thetowers.wasm"
 
-echo "Plugin copied to $SERVER_DIR/plugins/prueba.wasm"
+echo "Plugin copied to $SERVER_DIR/plugins/thetowers.wasm"

@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use pumpkin_plugin_api::{
-    Context, EventPriority, Player, Server,
+    Context, EventPriority, ItemStack, Player, Server,
     events::{
         EventHandler, EventRef, InventoryClickEvent, PlayerDropItemEvent, PlayerInteractEvent,
+        PlayerSwapHandsEvent,
     },
     events_wit::{ClickType, InteractAction},
 };
@@ -35,19 +36,25 @@ fn player_position(player: &Player) -> Vec3<f64> {
     Vec3::new(x, y, z)
 }
 
+fn in_wait_area(state: &PluginState, player: &Player) -> bool {
+    let config = state.config.read().expect("config lock poisoned");
+
+    is_wait_area_position(&config, player_position(player))
+}
+
+async fn is_lobby_selection_item(item: &ItemStack) -> bool {
+    let item_key = item.get_registry_key().await;
+
+    Team::from_lobby_item(&item_key).is_some()
+}
+
 impl EventHandler<PlayerDropItemEvent> for LobbyHandler {
     async fn handle(&self, _server: Server, event: EventRef<'_, PlayerDropItemEvent>) {
         let Ok(data) = event.get() else {
             return;
         };
 
-        let in_wait_area = {
-            let config = self.state.config.read().expect("config lock poisoned");
-
-            is_wait_area_position(&config, player_position(&data.player))
-        };
-
-        if in_wait_area {
+        if in_wait_area(&self.state, &data.player) {
             let _ = event.update(|event| event.cancelled = true);
         }
     }
@@ -59,23 +66,59 @@ impl EventHandler<InventoryClickEvent> for LobbyHandler {
             return;
         };
 
+        if !in_wait_area(&self.state, &data.player) {
+            return;
+        }
+
         let is_drop = match data.click_type {
             ClickType::Drop | ClickType::ControlDrop => true,
             ClickType::Left | ClickType::Right => data.slot == -999,
             _ => false,
         };
 
-        if !is_drop {
+        if is_drop {
+            let _ = event.update(|event| event.cancelled = true);
             return;
         }
 
-        let in_wait_area = {
-            let config = self.state.config.read().expect("config lock poisoned");
+        // Team selection items must stay in their original slots: block clicks that pick
+        // them up, place them, swap them (including number keys) or act on them.
+        let mut moves_selection_item = false;
 
-            is_wait_area_position(&config, player_position(&data.player))
+        if let Some(item) = data.clicked_item.as_ref() {
+            moves_selection_item = is_lobby_selection_item(item).await;
+        }
+
+        if !moves_selection_item {
+            if let Some(item) = data.cursor.as_ref() {
+                moves_selection_item = is_lobby_selection_item(item).await;
+            }
+        }
+
+        if !moves_selection_item && matches!(data.click_type, ClickType::NumberKey) {
+            if (0..=8).contains(&data.hotbar_button) {
+                let inventory = data.player.get_inventory().as_inventory();
+
+                if let Some(item) = inventory.get_item(data.hotbar_button as u32) {
+                    moves_selection_item = is_lobby_selection_item(&item).await;
+                }
+            }
+        }
+
+        if moves_selection_item {
+            let _ = event.update(|event| event.cancelled = true);
+        }
+    }
+}
+
+impl EventHandler<PlayerSwapHandsEvent> for LobbyHandler {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerSwapHandsEvent>) {
+        let Ok(data) = event.get() else {
+            return;
         };
 
-        if in_wait_area {
+        // Swapping hands would move a team selection item into the offhand slot.
+        if in_wait_area(&self.state, &data.player) {
             let _ = event.update(|event| event.cancelled = true);
         }
     }
@@ -124,12 +167,12 @@ impl EventHandler<PlayerInteractEvent> for LobbyHandler {
             .expect("texts lock poisoned")
             .clone();
         let message = match join_team(&self.state, &server, player, team).await {
-            Ok(JoinOutcome::Joined) => text::render_message(
+            Ok(JoinOutcome::Joined) => texts.format_message(
                 &texts.messages.joined_team,
                 &[("team", team.display_name())],
             ),
 
-            Ok(JoinOutcome::AlreadyOnTeam(current_team)) => text::render_message(
+            Ok(JoinOutcome::AlreadyOnTeam(current_team)) => texts.format_message(
                 &texts.messages.already_on_team,
                 &[("team", current_team.display_name())],
             ),
@@ -148,6 +191,11 @@ pub(super) fn register(context: &Context, state: &Arc<PluginState>) {
         true,
     );
     context.register_event_handler::<InventoryClickEvent, _>(
+        LobbyHandler::new(Arc::clone(state)),
+        EventPriority::Normal,
+        true,
+    );
+    context.register_event_handler::<PlayerSwapHandsEvent, _>(
         LobbyHandler::new(Arc::clone(state)),
         EventPriority::Normal,
         true,

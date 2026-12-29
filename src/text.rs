@@ -25,6 +25,9 @@ blue = "&9Join Blue Team"
 red = "&cJoin Red Team"
 
 [messages]
+# Prefix prepended to every plugin chat message.
+prefix = "&6[The Towers]&r "
+
 # Team joining.
 joined_team = "&aYou joined the {team} team."
 already_on_team = "&eYou are already on the {team} team."
@@ -41,7 +44,6 @@ own_cage = "&cYou cannot enter your own cage"
 scored_point = "&aYou scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
 team_scored = "&6{player} scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
 winner = "&6Team {team} won the game! &7Final score: &9Blue {blue} &7- &cRed {red}"
-winner_sender = "&6The Towers"
 
 # /towers command feedback.
 version = "&fThe Towers plugin version: {version}"
@@ -52,6 +54,18 @@ updated = "&aUpdated {key} = {value}"
 update_failed = "&cFailed to update configuration: {error}"
 config_reloaded = "&aConfiguration and texts reloaded:"
 reload_failed = "&cFailed to reload configuration or texts: {error}"
+
+[scoreboard]
+# Sidebar title (supports '&' and '§' color codes).
+title = "&6&lThe Towers"
+# Text shown by {team} while the player is not on a team.
+waiting = "Not on a team"
+# Sidebar lines (up to 15). Placeholders: {blue}, {red} and {team}.
+lines = [
+    "&9Blue: &f{blue}",
+    "&cRed: &f{red}",
+    "&7Team: &f{team}",
+]
 "#;
 
 /// Text configuration loaded from `text.toml`.
@@ -60,6 +74,7 @@ reload_failed = "&cFailed to reload configuration or texts: {error}"
 pub struct Texts {
     pub items: ItemTexts,
     pub messages: Messages,
+    pub scoreboard: ScoreboardTexts,
 }
 
 /// Display names for the lobby team selection items.
@@ -74,6 +89,7 @@ pub struct ItemTexts {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Messages {
+    pub prefix: String,
     pub joined_team: String,
     pub already_on_team: String,
     pub team_change_not_allowed: String,
@@ -87,7 +103,6 @@ pub struct Messages {
     pub scored_point: String,
     pub team_scored: String,
     pub winner: String,
-    pub winner_sender: String,
     pub version: String,
     pub missing_key: String,
     pub missing_value: String,
@@ -96,6 +111,15 @@ pub struct Messages {
     pub update_failed: String,
     pub config_reloaded: String,
     pub reload_failed: String,
+}
+
+/// Configurable sidebar scoreboard title, waiting text and lines.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScoreboardTexts {
+    pub title: String,
+    pub waiting: String,
+    pub lines: Vec<String>,
 }
 
 impl Default for ItemTexts {
@@ -110,6 +134,7 @@ impl Default for ItemTexts {
 impl Default for Messages {
     fn default() -> Self {
         Self {
+            prefix: "&6[The Towers]&r ".into(),
             joined_team: "&aYou joined the {team} team.".into(),
             already_on_team: "&eYou are already on the {team} team.".into(),
             team_change_not_allowed:
@@ -129,7 +154,6 @@ impl Default for Messages {
                     .into(),
             winner:
                 "&6Team {team} won the game! &7Final score: &9Blue {blue} &7- &cRed {red}".into(),
-            winner_sender: "&6The Towers".into(),
             version: "&fThe Towers plugin version: {version}".into(),
             missing_key: "&cMissing or invalid key.".into(),
             missing_value: "&cMissing or invalid value.".into(),
@@ -142,17 +166,38 @@ impl Default for Messages {
     }
 }
 
+impl Default for ScoreboardTexts {
+    fn default() -> Self {
+        Self {
+            title: "&6&lThe Towers".into(),
+            waiting: "Not on a team".into(),
+            lines: vec![
+                "&9Blue: &f{blue}".into(),
+                "&cRed: &f{red}".into(),
+                "&7Team: &f{team}".into(),
+            ],
+        }
+    }
+}
+
 impl Default for Texts {
     fn default() -> Self {
         Self {
             items: ItemTexts::default(),
             messages: Messages::default(),
+            scoreboard: ScoreboardTexts::default(),
         }
     }
 }
 
 pub fn parse(contents: &str) -> Result<Texts, String> {
-    toml::from_str(contents).map_err(|err| err.to_string())
+    let texts: Texts = toml::from_str(contents).map_err(|err| err.to_string())?;
+
+    if texts.scoreboard.lines.len() > 15 {
+        return Err("scoreboard.lines supports at most 15 lines".into());
+    }
+
+    Ok(texts)
 }
 
 /// Reads `text.toml` from the plugin data folder, writing the default one if it is missing.
@@ -231,6 +276,32 @@ pub fn component(raw: &str) -> TextComponent {
     TextComponent::from_legacy_string(&normalize_legacy_codes(raw))
 }
 
+impl Texts {
+    /// Prepends the configured chat prefix to an already-rendered message body.
+    pub fn prefixed_message(&self, body: &str) -> String {
+        format!("{}{}", self.messages.prefix, body)
+    }
+
+    /// Renders a message template with placeholders and prepends the configured prefix.
+    pub fn format_message(&self, template: &str, replacements: &[(&str, &str)]) -> String {
+        self.prefixed_message(&render_message(template, replacements))
+    }
+
+    /// Renders a message template as a colored component with the configured prefix.
+    pub fn message_component(
+        &self,
+        template: &str,
+        replacements: &[(&str, &str)],
+    ) -> TextComponent {
+        component(&self.format_message(template, replacements))
+    }
+
+    /// Parses a pre-rendered message body as a component with the configured prefix.
+    pub fn prefixed_component(&self, body: &str) -> TextComponent {
+        component(&self.prefixed_message(body))
+    }
+}
+
 /// Parses an item display name and disables the default italic custom-name style.
 pub fn item_name_component(raw: &str) -> TextComponent {
     component(raw).italic(false)
@@ -266,6 +337,37 @@ mod tests {
         assert_eq!(parsed.items, ItemTexts::default());
         assert_eq!(parsed.messages.joined_team, "&aJoined {team}");
         assert_eq!(parsed.messages.winner, Messages::default().winner);
+        assert_eq!(parsed.messages.prefix, Messages::default().prefix);
+        assert_eq!(parsed.scoreboard, ScoreboardTexts::default());
+    }
+
+    #[test]
+    fn rejects_more_than_fifteen_scoreboard_lines() {
+        let lines = (0..16).map(|_| "\"line\"").collect::<Vec<_>>().join(", ");
+        let text = format!("[scoreboard]\nlines = [{lines}]\n");
+
+        assert!(
+            parse(&text)
+                .expect_err("too many scoreboard lines should be rejected")
+                .contains("at most 15")
+        );
+    }
+
+    #[test]
+    fn formats_messages_with_prefix() {
+        let texts = Texts {
+            messages: Messages {
+                prefix: "&6[Test]&r ".into(),
+                joined_team: "&aJoined {team}".into(),
+                ..Messages::default()
+            },
+            ..Texts::default()
+        };
+
+        assert_eq!(
+            texts.format_message(&texts.messages.joined_team, &[("team", "Blue")]),
+            "&6[Test]&r &aJoined Blue"
+        );
     }
 
     #[test]

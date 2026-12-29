@@ -76,7 +76,7 @@ The base plugin already works and focuses on configuration and development diagn
 
 ### Configuration
 
-Pumpkin plugins are sandboxed WebAssembly components, so configuration is handled with native Rust file I/O and **TOML** instead of Bukkit's YAML API. On first load the plugin creates `plugins/data/prueba/config.toml` (inside `.pumpkin/` for the local test server):
+Pumpkin plugins are sandboxed WebAssembly components, so configuration is handled with native Rust file I/O and **TOML** instead of Bukkit's YAML API. On first load the plugin creates `plugins/data/thetowers/config.toml` (inside `.pumpkin/` for the local test server):
 
 ```toml
 # First team to reach this score wins the game.
@@ -115,18 +115,28 @@ cage = [[95, 60, -15], [105, 80, -5]]
 - `game.enabled` is `false` by default: while disabled, no game restrictions, scoring or scoreboard updates are applied so admins can edit the world freely.
 - `game.area` is only enforced while `game.enabled` is `true`.
 - Unknown fields and invalid coordinates are rejected with a clear error.
-- Reading/writing the config requires the `fs.read.data` and `fs.write.data` plugin permissions. `./run-server.sh` pre-approves them for the local test server via `[plugins.overrides.prueba]`.
+- Reading/writing the config requires the `fs.read.data` and `fs.write.data` plugin permissions. `./run-server.sh` pre-approves them for the local test server via `[plugins.overrides.thetowers]`.
 
 ### Texts and messages
 
-On first load the plugin also creates `plugins/data/prueba/text.toml` with the item names and player messages:
+On first load the plugin also creates `plugins/data/thetowers/text.toml` with the item names and player messages:
 
 ```toml
 [items]
 blue = "&9Join Blue Team"
 red = "&cJoin Red Team"
 
+[scoreboard]
+title = "&6&lThe Towers"
+waiting = "Not on a team"
+lines = [
+    "&9Blue: &f{blue}",
+    "&cRed: &f{red}",
+    "&7Team: &f{team}",
+]
+
 [messages]
+prefix = "&6[The Towers]&r "
 joined_team = "&aYou joined the {team} team."
 already_on_team = "&eYou are already on the {team} team."
 team_change_not_allowed = "&cYou are already on the {team} team and cannot change teams."
@@ -140,7 +150,6 @@ own_cage = "&cYou cannot enter your own cage"
 scored_point = "&aYou scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
 team_scored = "&6{player} scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
 winner = "&6Team {team} won the game! &7Final score: &9Blue {blue} &7- &cRed {red}"
-winner_sender = "&6The Towers"
 version = "&fThe Towers plugin version: {version}"
 missing_key = "&cMissing or invalid key."
 missing_value = "&cMissing or invalid value."
@@ -152,6 +161,8 @@ reload_failed = "&cFailed to reload configuration or texts: {error}"
 ```
 
 - `items.blue` and `items.red` are the display names of the two lobby concrete items.
+- `messages.prefix` is prepended to every plugin chat message and defaults to `&6[The Towers]&r `.
+- `scoreboard.title`, `scoreboard.waiting` and `scoreboard.lines` customize the sidebar. The title and lines support Minecraft color/style codes with `&` or `§`; the lines support `{blue}`, `{red}` and `{team}` placeholders (`{team}` falls back to `scoreboard.waiting` when the player has no team) and at most 15 lines.
 - All messages are in English and support Minecraft color/style codes with either `&` or `§` (`&0`-`&f`, `&l`, `&o`, `&n`, `&m`, `&k`, `&r`, and `&x&R&R&G&G&B&B` hex colors).
 - Placeholders such as `{team}`, `{player}`, `{blue}`, `{red}`, `{version}`, `{key}`, `{value}` and `{error}` are replaced at runtime.
 - Unknown fields are rejected; missing fields fall back to the built-in defaults.
@@ -183,13 +194,13 @@ Anywhere a point is expected, `player.position` is replaced with the executing p
 
 `/towers set` accepts spaces, commas and optional brackets/parentheses around coordinates. `player.position` can only be used by a player, not from the server console.
 
-`/towers` uses the permission node `prueba:command.towers`; `/join` uses `prueba:command.join`.
+`/towers` uses the permission node `thetowers:command.towers`; `/join` uses `thetowers:command.join`.
 
 ### Game rules and scoreboard
 
 While `game.enabled = true`:
 
-- Joining the server teleports the player to `wait.spawn`, clears their inventory and gives them one `blue_concrete` in hotbar slot 4 and one `red_concrete` in hotbar slot 6. Players can move these items to other inventory slots freely.
+- Joining the server teleports the player to `wait.spawn`, clears their inventory and gives them one `blue_concrete` in hotbar slot 4 and one `red_concrete` in hotbar slot 6. While in `wait.area`, team selection items cannot be moved to other inventory slots, swapped to the offhand or dropped.
 - Spawn teleports face horizontally (pitch `0`): at a team spawn the player looks away from the center of their own cage, and at `wait.spawn` the player looks toward the midpoint between the blue and red spawns.
 - Players without a team are sent back to `wait.spawn` with a fresh wait inventory when they leave `wait.area`.
 - Right-clicking with `blue_concrete` joins the blue team, and right-clicking with `red_concrete` joins the red team (same behavior as `/join blue` and `/join red`).
@@ -203,7 +214,7 @@ While `game.enabled = true`:
 - When the first player joins a team and no match is in progress, the plugin snapshots every block state and block entity in `game.area`.
 - While the game is enabled, players cannot place, break, interact with, or otherwise modify blocks outside `game.area`, inside `wait.area`, inside either team cage, or within `game.spawn_protection` blocks of either team spawn.
 - Players cannot change teams after joining.
-- The right-side scoreboard shows the blue and red scores and the player's team, or `Esperando...` when they have no team.
+- The right-side scoreboard shows the configured title and lines (by default the blue and red scores and the player's team, or `Not on a team` when they have no team).
 - Reaching `win_points` broadcasts the winner and final score in chat, restores `game.area` to its match-start snapshot, removes every non-player entity (such as dropped items) from the world, teleports everyone back to `wait.spawn` with the wait inventory, removes everyone from their teams and resets the scores for the next match.
 - Crash recovery using a pristine `world.thetowers.tar.gz` backup restored on startup is still a TODO.
 
@@ -227,7 +238,7 @@ The script:
 
 1. Downloads the Pumpkin binary (`0.3.0+26.4-26.70`) into `.pumpkin/` if missing.
 2. Generates `.pumpkin/pumpkin.toml` and enables `hot_reload = true`, offline mode, disables Bedrock, sets port `25566` (can be changed with `PUMPKIN_PORT=25567 ./run-server.sh`) and pre-approves the plugin's data-folder permissions.
-3. Builds the plugin in release mode and copies `prueba.wasm` to `.pumpkin/plugins/`.
+3. Builds the plugin in release mode and copies `thetowers.wasm` to `.pumpkin/plugins/`.
 4. Starts the server in `.pumpkin/` (connect to `localhost:25566`).
 
 While the server is running, after changing the code you can rebuild and copy the plugin without restarting:
@@ -244,7 +255,7 @@ Pumpkin detects the new `.wasm` and hot-reloads it automatically thanks to `hot_
 cargo build --release
 ```
 
-The output is written to `target/wasm32-wasip3/release/prueba.wasm`.
+The output is written to `target/wasm32-wasip3/release/thetowers.wasm`.
 
 ---
 

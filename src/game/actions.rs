@@ -38,14 +38,14 @@ pub enum JoinError {
 impl JoinError {
     pub fn message(&self, texts: &Texts) -> String {
         match self {
-            Self::Disabled => texts.messages.game_disabled.clone(),
-            Self::RestoringMap => texts.messages.restoring_map.clone(),
-            Self::TeamChangeNotAllowed(team) => text::render_message(
+            Self::Disabled => texts.format_message(&texts.messages.game_disabled, &[]),
+            Self::RestoringMap => texts.format_message(&texts.messages.restoring_map, &[]),
+            Self::TeamChangeNotAllowed(team) => texts.format_message(
                 &texts.messages.team_change_not_allowed,
                 &[("team", team.display_name())],
             ),
             Self::SnapshotFailed(err) => {
-                text::render_message(&texts.messages.snapshot_failed, &[("error", err)])
+                texts.format_message(&texts.messages.snapshot_failed, &[("error", err)])
             }
         }
     }
@@ -305,32 +305,42 @@ pub async fn keep_wait_player_full(player: &Player) {
 /// Refreshes the sidebar scoreboard for one player.
 pub fn refresh_scoreboard(state: &PluginState, player: &Player) {
     let name = player.get_name();
-
-    let (enabled, scores, team) = {
-        let config = state.config.read().expect("config lock poisoned");
+    let enabled = state
+        .config
+        .read()
+        .expect("config lock poisoned")
+        .game
+        .enabled;
+    let texts = state.texts.read().expect("texts lock poisoned").clone();
+    let (scores, team) = {
         let game = state.game.lock().expect("game lock poisoned");
 
-        (config.game.enabled, game.scores(), game.team_of(&name))
+        (game.scores(), game.team_of(&name))
     };
 
-    refresh_player_scoreboard(player, enabled, scores, team);
+    refresh_player_scoreboard(player, enabled, &texts, scores, team);
 }
 
 /// Refreshes the sidebar scoreboard for every online player.
 pub fn refresh_all_scoreboards(state: &PluginState, server: &Server) {
-    let (enabled, scores, teams) = {
-        let config = state.config.read().expect("config lock poisoned");
+    let enabled = state
+        .config
+        .read()
+        .expect("config lock poisoned")
+        .game
+        .enabled;
+    let texts = state.texts.read().expect("texts lock poisoned").clone();
+    let (scores, teams) = {
         let game = state.game.lock().expect("game lock poisoned");
-        let (scores, teams) = game.snapshot();
 
-        (config.game.enabled, scores, teams)
+        game.snapshot()
     };
 
     for player in server.get_all_players() {
         let name = player.get_name();
         let team = teams.get(&name).copied();
 
-        refresh_player_scoreboard(&player, enabled, scores, team);
+        refresh_player_scoreboard(&player, enabled, &texts, scores, team);
     }
 }
 
@@ -412,13 +422,13 @@ pub fn announce_score(server: &Server, scorer: &Player, team: Team, scores: Scor
     let red = scores.get(Team::Red).to_string();
     let team_name = team.display_name();
 
-    let personal = text::render_message(
+    let personal = texts.format_message(
         &texts.messages.scored_point,
         &[("team", team_name), ("blue", &blue), ("red", &red)],
     );
     scorer.send_system_message(text::component(&personal), false);
 
-    let broadcast = text::render_message(
+    let broadcast = texts.format_message(
         &texts.messages.team_scored,
         &[
             ("player", &player_name),
@@ -461,19 +471,18 @@ pub async fn finish_game(state: &PluginState, server: &Server, winner: Team, fin
     let blue = final_scores.get(Team::Blue).to_string();
     let red = final_scores.get(Team::Red).to_string();
 
-    server
-        .broadcast_message(
-            text::component(&text::render_message(
-                &texts.messages.winner,
-                &[
-                    ("team", winner.display_name()),
-                    ("blue", &blue),
-                    ("red", &red),
-                ],
-            )),
-            text::component(&texts.messages.winner_sender),
-        )
-        .await;
+    let winner_message = texts.format_message(
+        &texts.messages.winner,
+        &[
+            ("team", winner.display_name()),
+            ("blue", &blue),
+            ("red", &red),
+        ],
+    );
+
+    for player in server.get_all_players() {
+        player.send_system_message(text::component(&winner_message), false);
+    }
 
     // Move everyone out of the arena and restore the lobby kit before restoring blocks.
     for player in server.get_all_players() {

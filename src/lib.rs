@@ -29,7 +29,7 @@ impl Plugin for PruebaPlugin {
 
     fn metadata(&self) -> PluginMetadata {
         PluginMetadata {
-            name: "prueba".into(),
+            name: "thetowers".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             authors: vec!["the-towers-pumpkinmc".into()],
             description: "The Towers minigame plugin.".into(),
@@ -69,7 +69,7 @@ impl Plugin for PruebaPlugin {
         cmd::register(&context, Arc::clone(&state)).await?;
         game::register_handlers(&context, state);
 
-        info!("Prueba plugin loaded: /towers and /join commands available.");
+        info!("The Towers plugin loaded: /towers and /join commands available.");
 
         Ok(())
     }
@@ -78,7 +78,7 @@ impl Plugin for PruebaPlugin {
         // TODO: Crash recovery. Keep a pristine archive such as `world.thetowers.tar.gz`
         // and restore it on startup before loading the world, because a crash or power loss
         // prevents cleanup handlers from running.
-        info!("Prueba plugin unloaded.");
+        info!("The Towers plugin unloaded.");
 
         Ok(())
     }

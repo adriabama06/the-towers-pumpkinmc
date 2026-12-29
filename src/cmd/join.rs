@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// Permission required to run `/join`.
-pub const PERMISSION_NODE: &str = "prueba:command.join";
+pub const PERMISSION_NODE: &str = "thetowers:command.join";
 
 pub fn command(state: Arc<PluginState>) -> Command {
     Command::new(&["join".to_string()], "Join a team.").then(
@@ -49,27 +49,27 @@ impl CommandHandler for JoinCommand {
             Arg::Simple(value) => value,
 
             _ => {
-                return Err(CommandError::CommandFailed(text::component(
-                    &texts.messages.missing_team,
-                )));
+                return Err(CommandError::CommandFailed(
+                    texts.message_component(&texts.messages.missing_team, &[]),
+                ));
             }
         };
 
         let Some(team) = Team::parse(&team_name) else {
-            return Err(CommandError::CommandFailed(text::component(
-                &texts.messages.unknown_team,
-            )));
+            return Err(CommandError::CommandFailed(
+                texts.message_component(&texts.messages.unknown_team, &[]),
+            ));
         };
 
         let Some(player) = sender.as_player() else {
-            return Err(CommandError::CommandFailed(text::component(
-                &texts.messages.players_only,
-            )));
+            return Err(CommandError::CommandFailed(
+                texts.message_component(&texts.messages.players_only, &[]),
+            ));
         };
 
         match join_team(&self.state, &server, &player, team).await {
             Ok(JoinOutcome::Joined) => {
-                let message = text::render_message(
+                let message = texts.format_message(
                     &texts.messages.joined_team,
                     &[("team", team.display_name())],
                 );
@@ -80,7 +80,7 @@ impl CommandHandler for JoinCommand {
             }
 
             Ok(JoinOutcome::AlreadyOnTeam(current_team)) => {
-                let message = text::render_message(
+                let message = texts.format_message(
                     &texts.messages.already_on_team,
                     &[("team", current_team.display_name())],
                 );

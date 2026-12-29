@@ -7,7 +7,7 @@ use pumpkin_plugin_api::{
     events::{EventHandler, EventRef, PlayerJoinEvent, PlayerLeaveEvent, PlayerMoveEvent},
 };
 
-use crate::{geometry::Vec3, state::PluginState, text};
+use crate::{geometry::Vec3, state::PluginState};
 
 use super::{
     actions::{
@@ -169,7 +169,7 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
                 MoveMessage::OwnCage => &texts.messages.own_cage,
             };
 
-            player.send_system_message(text::component(template), false);
+            player.send_system_message(texts.message_component(template, &[]), false);
         }
     }
 }

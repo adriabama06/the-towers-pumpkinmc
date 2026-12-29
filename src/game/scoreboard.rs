@@ -1,22 +1,33 @@
 //! Sidebar scoreboard lines and Java/Bedrock rendering.
 
 use pumpkin_plugin_api::{
-    Player, TextComponent,
+    Player,
     scoreboard::{BedrockDisplaySlot, BedrockSortOrder, DisplaySlot, RenderType, Scoreboard},
 };
+
+use crate::text::{self, Texts};
 
 use super::team::{Scores, Team};
 
 const SCOREBOARD_OBJECTIVE: &str = "thetowers";
-const SCOREBOARD_TITLE: &str = "The Towers";
 
 /// Lines displayed on the sidebar scoreboard.
-pub fn scoreboard_lines(scores: Scores, team: Option<Team>) -> [String; 3] {
-    [
-        format!("Blue: {}", scores.get(Team::Blue)),
-        format!("Red: {}", scores.get(Team::Red)),
-        format!("Team: {}", team.map_or("Esperando...", Team::display_name)),
-    ]
+pub fn scoreboard_lines(texts: &Texts, scores: Scores, team: Option<Team>) -> Vec<String> {
+    let blue = scores.get(Team::Blue).to_string();
+    let red = scores.get(Team::Red).to_string();
+    let team_name = match team {
+        Some(team) => team.display_name(),
+        None => texts.scoreboard.waiting.as_str(),
+    };
+
+    texts
+        .scoreboard
+        .lines
+        .iter()
+        .map(|line| {
+            text::render_message(line, &[("blue", &blue), ("red", &red), ("team", team_name)])
+        })
+        .collect()
 }
 
 fn clear_java_scoreboard(scoreboard: &Scoreboard) {
@@ -33,21 +44,18 @@ fn clear_java_scoreboard(scoreboard: &Scoreboard) {
     }
 }
 
-fn refresh_java_scoreboard(scoreboard: &Scoreboard, scores: Scores, team: Option<Team>) {
+fn refresh_java_scoreboard(
+    scoreboard: &Scoreboard,
+    texts: &Texts,
+    scores: Scores,
+    team: Option<Team>,
+) {
+    let title = text::component(&texts.scoreboard.title);
+
     if scoreboard.has_objective(SCOREBOARD_OBJECTIVE) {
-        scoreboard.update_objective(
-            SCOREBOARD_OBJECTIVE,
-            TextComponent::text(SCOREBOARD_TITLE),
-            RenderType::Integer,
-            None,
-        );
+        scoreboard.update_objective(SCOREBOARD_OBJECTIVE, title, RenderType::Integer, None);
     } else {
-        scoreboard.add_objective(
-            SCOREBOARD_OBJECTIVE,
-            TextComponent::text(SCOREBOARD_TITLE),
-            RenderType::Integer,
-            None,
-        );
+        scoreboard.add_objective(SCOREBOARD_OBJECTIVE, title, RenderType::Integer, None);
     }
 
     scoreboard.set_display_slot(DisplaySlot::Sidebar, SCOREBOARD_OBJECTIVE);
@@ -56,31 +64,31 @@ fn refresh_java_scoreboard(scoreboard: &Scoreboard, scores: Scores, team: Option
         scoreboard.remove_score(&entry, SCOREBOARD_OBJECTIVE);
     }
 
-    let lines = scoreboard_lines(scores, team);
+    let lines = scoreboard_lines(texts, scores, team);
 
     for (index, line) in lines.iter().enumerate() {
         let score = (lines.len() - index) as i32;
-        scoreboard.update_score(line, SCOREBOARD_OBJECTIVE, score, None);
+        scoreboard.update_score(
+            &text::normalize_legacy_codes(line),
+            SCOREBOARD_OBJECTIVE,
+            score,
+            None,
+        );
     }
 }
 
 fn refresh_bedrock_scoreboard(
     scoreboard: &pumpkin_plugin_api::scoreboard::BedrockScoreboard,
+    texts: &Texts,
     scores: Scores,
     team: Option<Team>,
 ) {
+    let title = text::normalize_legacy_codes(&texts.scoreboard.title);
+
     if scoreboard.has_objective(SCOREBOARD_OBJECTIVE) {
-        scoreboard.update_objective(
-            SCOREBOARD_OBJECTIVE,
-            SCOREBOARD_TITLE,
-            BedrockSortOrder::Descending,
-        );
+        scoreboard.update_objective(SCOREBOARD_OBJECTIVE, &title, BedrockSortOrder::Descending);
     } else {
-        scoreboard.add_objective(
-            SCOREBOARD_OBJECTIVE,
-            SCOREBOARD_TITLE,
-            BedrockSortOrder::Descending,
-        );
+        scoreboard.add_objective(SCOREBOARD_OBJECTIVE, &title, BedrockSortOrder::Descending);
     }
 
     scoreboard.set_display_slot(BedrockDisplaySlot::Sidebar, SCOREBOARD_OBJECTIVE);
@@ -89,17 +97,22 @@ fn refresh_bedrock_scoreboard(
         scoreboard.remove_score(&entry, SCOREBOARD_OBJECTIVE);
     }
 
-    let lines = scoreboard_lines(scores, team);
+    let lines = scoreboard_lines(texts, scores, team);
 
     for (index, line) in lines.iter().enumerate() {
         let score = (lines.len() - index) as i32;
-        scoreboard.update_score(line, SCOREBOARD_OBJECTIVE, score);
+        scoreboard.update_score(
+            &text::normalize_legacy_codes(line),
+            SCOREBOARD_OBJECTIVE,
+            score,
+        );
     }
 }
 
 pub(super) fn refresh_player_scoreboard(
     player: &Player,
     enabled: bool,
+    texts: &Texts,
     scores: Scores,
     team: Option<Team>,
 ) {
@@ -107,7 +120,7 @@ pub(super) fn refresh_player_scoreboard(
         let scoreboard = java.get_scoreboard();
 
         if enabled {
-            refresh_java_scoreboard(&scoreboard, scores, team);
+            refresh_java_scoreboard(&scoreboard, texts, scores, team);
         } else {
             clear_java_scoreboard(&scoreboard);
         }
@@ -115,7 +128,7 @@ pub(super) fn refresh_player_scoreboard(
         let scoreboard = bedrock.get_scoreboard();
 
         if enabled {
-            refresh_bedrock_scoreboard(&scoreboard, scores, team);
+            refresh_bedrock_scoreboard(&scoreboard, texts, scores, team);
         } else if scoreboard.has_objective(SCOREBOARD_OBJECTIVE) {
             scoreboard.clear_display_slot(BedrockDisplaySlot::Sidebar);
             scoreboard.remove_objective(SCOREBOARD_OBJECTIVE);

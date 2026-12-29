@@ -79,7 +79,7 @@ text = set_key(text, "networking.java", "address", f'"0.0.0.0:{port}"')
 text = set_key(text, "networking.bedrock", "enabled", "false")
 
 # Pre-approve the plugin's own data-folder permissions for local testing.
-override_section = "plugins.overrides.prueba"
+override_section = "plugins.overrides.thetowers"
 permissions = '["fs.read.data", "fs.write.data"]'
 if f"[{override_section}]" not in text:
     text = text.rstrip("\n") + f"\n\n[{override_section}]\nallowed_permissions = {permissions}\n"
