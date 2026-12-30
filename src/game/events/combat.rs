@@ -13,8 +13,8 @@ use pumpkin_plugin_api::{
 
 use crate::{geometry::Vec3, state::PluginState};
 
-use super::{
-    actions::{keep_wait_player_full, respawn_player, respawn_target},
+use super::super::{
+    player::{keep_wait_player_full, respawn_player, respawn_target},
     rules::{are_teammates, is_wait_area_position},
 };
 
@@ -35,15 +35,22 @@ impl CombatHandler {
     }
 
     fn same_team_players(&self, first: &Player, second: &Player) -> bool {
-        let config = self.state.config.read().expect("config lock poisoned");
+        let enabled = self
+            .state
+            .config
+            .read()
+            .expect("config lock poisoned")
+            .game
+            .enabled;
 
-        if !config.game.enabled {
+        if !enabled {
             return false;
         }
 
-        let game = self.state.game.lock().expect("game lock poisoned");
-
-        are_teammates(&game, &first.get_name(), &second.get_name())
+        are_teammates(
+            self.state.matches.team_of(&first.get_name()),
+            self.state.matches.team_of(&second.get_name()),
+        )
     }
 }
 

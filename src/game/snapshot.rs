@@ -1,12 +1,13 @@
 //! Map snapshots used to restore `game.area` when a match ends.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pumpkin_plugin_api::{
+    Server,
     common::BlockPos as ApiBlockPos,
     world::{BlockFlags, World},
 };
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::geometry::{Cuboid, Vec3};
 
@@ -22,6 +23,13 @@ pub struct MapSnapshot {
     layout: SnapshotLayout,
     blocks: Vec<u16>,
     block_entities: BTreeMap<Vec3<i32>, Vec<u8>>,
+}
+
+/// Summary of a snapshot captured with `/towers save`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedSnapshot {
+    pub blocks: usize,
+    pub block_entities: usize,
 }
 
 /// Result of restoring a [`MapSnapshot`].
@@ -390,6 +398,96 @@ impl MapSnapshot {
             restored_block_entities,
         })
     }
+}
+
+/// Loads the persisted snapshot for a new match, restoring the world from it.
+///
+/// If no snapshot file exists yet, the current state of `game_area` is captured and
+/// written to the plugin data folder so future matches can restore it.
+pub async fn prepare_match_snapshot(
+    data_folder: &str,
+    server: &Server,
+    world: &World,
+    game_area: Cuboid,
+) -> Result<MapSnapshot, String> {
+    match load_snapshot_file(data_folder)? {
+        Some(snapshot) => {
+            if snapshot.area() != game_area {
+                return Err(format!(
+                    "saved snapshot area {}..{} does not match configured game.area {}..{}; run /towers save first",
+                    snapshot.area().min,
+                    snapshot.area().max,
+                    game_area.min,
+                    game_area.max
+                ));
+            }
+
+            info!(
+                "Loaded saved game.area snapshot: {} blocks, {} block entities",
+                snapshot.block_count(),
+                snapshot.block_entity_count()
+            );
+
+            restore_snapshot(&snapshot, server).await?;
+
+            Ok(snapshot)
+        }
+
+        None => {
+            let snapshot = MapSnapshot::capture(world, game_area)?;
+
+            save_snapshot_file(data_folder, &snapshot)?;
+
+            info!(
+                "Created saved game.area snapshot: {} blocks, {} block entities",
+                snapshot.block_count(),
+                snapshot.block_entity_count()
+            );
+
+            Ok(snapshot)
+        }
+    }
+}
+
+/// Restores a saved snapshot into its world and removes non-player entities.
+pub async fn restore_snapshot(snapshot: &MapSnapshot, server: &Server) -> Result<(), String> {
+    let world = server.get_world_by_name(snapshot.world_name()).or_else(|| {
+        server
+            .get_all_players()
+            .first()
+            .map(|player| player.get_world())
+    });
+
+    let world =
+        world.ok_or_else(|| format!("world '{}' is not available", snapshot.world_name()))?;
+
+    let report = snapshot.restore(&world).await?;
+
+    info!(
+        "Restored game.area from snapshot: {} changed blocks, {} block entities restored",
+        report.changed_blocks, report.restored_block_entities
+    );
+
+    let player_ids: BTreeSet<u32> = server
+        .get_all_players()
+        .into_iter()
+        .map(|player| player.as_entity().get_id())
+        .collect();
+    let mut removed_entities = 0;
+
+    for entity in world.get_entities() {
+        if !player_ids.contains(&entity.get_id()) {
+            entity.remove();
+            removed_entities += 1;
+        }
+    }
+
+    info!(
+        "Removed {removed_entities} non-player entities from world '{}' while restoring game.area",
+        snapshot.world_name()
+    );
+
+    Ok(())
 }
 
 #[cfg(test)]

@@ -279,17 +279,20 @@ The output is written to `target/wasm32-wasip3/release/thetowers.wasm`.
 ├── src/config/edit.rs        # Runtime editing preserving formatting
 ├── src/config/tests.rs       # Config tests
 ├── src/text.rs               # text.toml schema, defaults, colors and placeholders
-├── src/game/mod.rs           # Game module API and event registration
+├── src/game/mod.rs           # Game module API and handler registration entry point
 ├── src/game/team.rs          # Teams and scores
-├── src/game/state.rs         # Match state and reset logic
-├── src/game/rules.rs         # Pure movement, restriction, scoring and facing rules
-├── src/game/snapshot.rs      # Map snapshot capture and restoration for game.area
-├── src/game/scoreboard.rs    # Sidebar rendering for Java and Bedrock
-├── src/game/actions.rs       # Loadouts, teleports, winner announcement and restoration actions
-├── src/game/events.rs        # Pumpkin join, leave and move handlers
-├── src/game/lobby.rs         # Wait-area drop restrictions and concrete team selection
-├── src/game/combat.rs        # Wait-area protection, friendly-fire and instant respawn handlers
-├── src/game/protection.rs    # Block protection event handlers
+├── src/game/state.rs         # MatchState (per-match teams and scores, inside Active phase)
+├── src/game/lifecycle.rs     # MatchManager, match phases, join/win/reset orchestration
+├── src/game/rules.rs         # Pure MoveDecision rules, protection and facing rules
+├── src/game/player.rs        # Loadouts, inventory cleanup, respawn and teleports
+├── src/game/snapshot.rs      # Map snapshot capture, persistence and restoration for game.area
+├── src/game/scoreboard.rs    # Sidebar lines, refresh and Java/Bedrock rendering
+├── src/game/events/mod.rs    # Game event handler registration (order preserved)
+├── src/game/events/connection.rs # Pumpkin server join/leave handlers
+├── src/game/events/movement.rs # Pumpkin move, restriction and scoring handler
+├── src/game/events/lobby.rs  # Wait-area drop restrictions and concrete team selection
+├── src/game/events/combat.rs # Wait-area protection, friendly-fire and instant respawn handlers
+├── src/game/events/protection.rs # Block protection event handlers
 ├── src/game/tests.rs         # Game logic tests
 ├── src/geometry.rs           # Generic Vec3<T> and Cuboid helpers
 ├── run-server.sh             # Builds and starts Pumpkin locally

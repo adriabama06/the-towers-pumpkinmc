@@ -2,10 +2,7 @@
 
 use crate::{config::Config, geometry::Vec3};
 
-use super::{
-    state::GameState,
-    team::{Scores, Team},
-};
+use super::team::Team;
 
 /// Player-facing message produced by a movement rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,21 +10,25 @@ pub enum MoveMessage {
     OwnCage,
 }
 
-/// Result of evaluating a player's movement against the current game rules.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct MoveOutcome {
-    /// Spawn and orientation the moving player has to be teleported to, if any.
-    pub teleport_to: Option<TeleportTarget>,
-    /// Team that scored a point with this movement.
-    pub scored: Option<Team>,
-    /// Scores after this movement scored a point, before any match reset.
-    pub scores: Option<Scores>,
-    /// Team that won the game, which resets the match and teleports everyone.
-    pub winner: Option<Team>,
-    /// Whether the moving player must be reset and receive a fresh loadout.
-    pub reset_player: bool,
-    /// Optional system message to send to the moving player.
-    pub message: Option<MoveMessage>,
+/// Decision produced by evaluating a movement against the game rules.
+///
+/// Applying the decision (mutating scores, teleporting, sending messages) is left to
+/// the match manager and the event handlers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MoveDecision {
+    /// Do not interfere with the movement.
+    Allow,
+    /// Send the player back to a spawn point, optionally refreshing their loadout.
+    ReturnToSpawn {
+        target: TeleportTarget,
+        reset_loadout: bool,
+        message: Option<MoveMessage>,
+    },
+    /// Award a point to `team` and send the scorer back to their spawn.
+    Score {
+        team: Team,
+        return_to: TeleportTarget,
+    },
 }
 
 /// Where to teleport a player and which way they should face.
@@ -73,6 +74,14 @@ pub fn team_spawn_target(config: &Config, team: Team) -> TeleportTarget {
         position: spawn,
         yaw: (-dx).atan2(dz).to_degrees() as f32,
         pitch: 0.0,
+    }
+}
+
+/// Spawn target for a player's team, or the waiting spawn when they are unassigned.
+pub fn spawn_target(config: &Config, team: Option<Team>) -> TeleportTarget {
+    match team {
+        Some(team) => team_spawn_target(config, team),
+        None => wait_spawn_target(config),
     }
 }
 
@@ -122,58 +131,46 @@ pub fn is_wait_area_position(config: &Config, pos: Vec3<f64>) -> bool {
 }
 
 /// Returns whether both players belong to the same team in the current match.
-pub fn are_teammates(game: &GameState, first: &str, second: &str) -> bool {
-    matches!(
-        (game.team_of(first), game.team_of(second)),
-        (Some(first_team), Some(second_team)) if first_team == second_team
-    )
+pub fn are_teammates(first: Option<Team>, second: Option<Team>) -> bool {
+    matches!((first, second), (Some(a), Some(b)) if a == b)
 }
 
-/// Evaluates a move and updates the game state accordingly.
-///
-/// This contains all movement-related game logic so it can be tested without a running server.
+/// Evaluates a movement for a player on `team` (or unassigned) without mutating any state.
 pub fn evaluate_move(
     config: &Config,
-    game: &mut GameState,
-    player_name: &str,
+    team: Option<Team>,
     from: Vec3<f64>,
     to: Vec3<f64>,
-) -> MoveOutcome {
+) -> MoveDecision {
     if !config.game.enabled {
-        return MoveOutcome::default();
+        return MoveDecision::Allow;
     }
 
-    let team = game.team_of(player_name);
-
     if !config.game.area.contains(to) {
-        let target = match team {
-            Some(team) => team_spawn_target(config, team),
-            None => wait_spawn_target(config),
-        };
-
-        return MoveOutcome {
-            teleport_to: Some(target),
-            reset_player: true,
-            ..MoveOutcome::default()
+        return MoveDecision::ReturnToSpawn {
+            target: spawn_target(config, team),
+            reset_loadout: true,
+            message: None,
         };
     }
 
     let Some(team) = team else {
         if !config.wait.area.contains(to) {
-            return MoveOutcome {
-                teleport_to: Some(wait_spawn_target(config)),
-                reset_player: true,
-                ..MoveOutcome::default()
+            return MoveDecision::ReturnToSpawn {
+                target: wait_spawn_target(config),
+                reset_loadout: true,
+                message: None,
             };
         }
 
-        return MoveOutcome::default();
+        return MoveDecision::Allow;
     };
 
     if config.wait.area.contains(to) {
-        return MoveOutcome {
-            teleport_to: Some(team_spawn_target(config, team)),
-            ..MoveOutcome::default()
+        return MoveDecision::ReturnToSpawn {
+            target: team_spawn_target(config, team),
+            reset_loadout: false,
+            message: None,
         };
     }
 
@@ -182,38 +179,21 @@ pub fn evaluate_move(
     // A point is only awarded when entering the enemy cage, and the player is sent back
     // to their spawn immediately afterwards.
     if !enemy_cage.contains(from) && enemy_cage.contains(to) {
-        let score = game.add_point(team);
-        let scores = game.scores();
-
-        if score >= config.win_points {
-            game.reset();
-
-            return MoveOutcome {
-                teleport_to: None,
-                scored: Some(team),
-                scores: Some(scores),
-                winner: Some(team),
-                ..MoveOutcome::default()
-            };
-        }
-
-        return MoveOutcome {
-            teleport_to: Some(team_spawn_target(config, team)),
-            scored: Some(team),
-            scores: Some(scores),
-            ..MoveOutcome::default()
+        return MoveDecision::Score {
+            team,
+            return_to: team_spawn_target(config, team),
         };
     }
 
     let own_cage = team.own_cage(config);
 
     if !own_cage.contains(from) && own_cage.contains(to) {
-        return MoveOutcome {
-            teleport_to: Some(team_spawn_target(config, team)),
+        return MoveDecision::ReturnToSpawn {
+            target: team_spawn_target(config, team),
+            reset_loadout: false,
             message: Some(MoveMessage::OwnCage),
-            ..MoveOutcome::default()
         };
     }
 
-    MoveOutcome::default()
+    MoveDecision::Allow
 }

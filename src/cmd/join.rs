@@ -12,7 +12,7 @@ use pumpkin_plugin_api::{
 };
 
 use crate::{
-    game::{JoinOutcome, Team, join_team},
+    game::{JoinResult, Team},
     state::PluginState,
     text,
 };
@@ -67,8 +67,13 @@ impl CommandHandler for JoinCommand {
             ));
         };
 
-        match join_team(&self.state, &server, &player, team).await {
-            Ok(JoinOutcome::Joined) => {
+        match self
+            .state
+            .matches
+            .join_team(&self.state, &server, &player, team)
+            .await
+        {
+            Ok(JoinResult::Joined) => {
                 let message = texts.format_message(
                     &texts.messages.joined_team,
                     &[("team", team.display_name())],
@@ -79,7 +84,7 @@ impl CommandHandler for JoinCommand {
                 Ok(1)
             }
 
-            Ok(JoinOutcome::AlreadyOnTeam(current_team)) => {
+            Ok(JoinResult::AlreadyOnTeam(current_team)) => {
                 let message = texts.format_message(
                     &texts.messages.already_on_team,
                     &[("team", current_team.display_name())],

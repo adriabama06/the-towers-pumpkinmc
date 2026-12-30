@@ -1,0 +1,464 @@
+//! Match lifecycle owner: coordinates teams, scores, map phases and match resets.
+
+use std::sync::Mutex;
+
+use pumpkin_plugin_api::{Player, Server, world::World};
+use tracing::{error, info};
+
+use crate::{
+    config::Config,
+    geometry::Vec3,
+    state::PluginState,
+    text::{self, Texts},
+};
+
+use super::{
+    player::reset_player_at_spawn,
+    rules::{
+        MoveDecision, MoveMessage, TeleportTarget, evaluate_move, team_spawn_target,
+        wait_spawn_target,
+    },
+    scoreboard::refresh_all_scoreboards,
+    snapshot::{
+        MapSnapshot, SavedSnapshot, prepare_match_snapshot, restore_snapshot, save_snapshot_file,
+    },
+    state::MatchState,
+    team::{Scores, Team},
+};
+
+/// Result of asking to join a team.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinResult {
+    Joined,
+    AlreadyOnTeam(Team),
+}
+
+/// Reasons a player cannot join a team right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JoinError {
+    Disabled,
+    RestoringMap,
+    TeamChangeNotAllowed(Team),
+    SnapshotFailed(String),
+}
+
+impl JoinError {
+    pub fn message(&self, texts: &Texts) -> String {
+        match self {
+            Self::Disabled => texts.format_message(&texts.messages.game_disabled, &[]),
+            Self::RestoringMap => texts.format_message(&texts.messages.restoring_map, &[]),
+            Self::TeamChangeNotAllowed(team) => texts.format_message(
+                &texts.messages.team_change_not_allowed,
+                &[("team", team.display_name())],
+            ),
+            Self::SnapshotFailed(err) => {
+                texts.format_message(&texts.messages.snapshot_failed, &[("error", err)])
+            }
+        }
+    }
+}
+
+/// Effect to run on a player after the match manager processes a movement.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum MoveEffect {
+    Allow,
+    ReturnToSpawn {
+        target: TeleportTarget,
+        team: Option<Team>,
+        reset_loadout: bool,
+        message: Option<MoveMessage>,
+    },
+    Score {
+        team: Team,
+        scores: Scores,
+        return_to: TeleportTarget,
+    },
+    Win {
+        winner: Team,
+        final_scores: Scores,
+        snapshot: MapSnapshot,
+    },
+}
+
+/// Result of reserving a team-join transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum JoinStart {
+    /// Caller must prepare the map and then call `finish_preparation` or `fail_preparation`.
+    Prepare,
+    /// Player was added to an already active match.
+    Active,
+    AlreadyOnTeam(Team),
+}
+
+enum MatchPhase {
+    /// No match in progress; teams and scores are clear.
+    Idle,
+    /// The first join reserved the arena and is loading/creating the map snapshot.
+    Preparing,
+    Active {
+        state: MatchState,
+        snapshot: MapSnapshot,
+    },
+    /// Match ended (win or empty teams); blocks are being restored before returning to `Idle`.
+    Restoring,
+}
+
+/// Single owner of the active match. Only this type transitions `MatchPhase`.
+pub struct MatchManager {
+    phase: Mutex<MatchPhase>,
+}
+
+impl Default for MatchManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MatchManager {
+    pub fn new() -> Self {
+        Self {
+            phase: Mutex::new(MatchPhase::Idle),
+        }
+    }
+
+    pub fn team_of(&self, player_name: &str) -> Option<Team> {
+        let phase = self.phase.lock().expect("match phase lock poisoned");
+
+        match &*phase {
+            MatchPhase::Active { state, .. } => state.team_of(player_name),
+            _ => None,
+        }
+    }
+
+    pub fn scores(&self) -> Scores {
+        let phase = self.phase.lock().expect("match phase lock poisoned");
+
+        match &*phase {
+            MatchPhase::Active { state, .. } => state.scores(),
+            _ => Scores::default(),
+        }
+    }
+
+    pub(super) fn begin_join(&self, player_name: &str, team: Team) -> Result<JoinStart, JoinError> {
+        let mut phase = self.phase.lock().expect("match phase lock poisoned");
+
+        match &mut *phase {
+            MatchPhase::Idle => {
+                *phase = MatchPhase::Preparing;
+                Ok(JoinStart::Prepare)
+            }
+
+            MatchPhase::Preparing | MatchPhase::Restoring => Err(JoinError::RestoringMap),
+
+            MatchPhase::Active { state, .. } => match state.team_of(player_name) {
+                Some(current) if current == team => Ok(JoinStart::AlreadyOnTeam(current)),
+                Some(current) => Err(JoinError::TeamChangeNotAllowed(current)),
+                None => {
+                    state
+                        .join_team(player_name, team)
+                        .map_err(JoinError::TeamChangeNotAllowed)?;
+                    Ok(JoinStart::Active)
+                }
+            },
+        }
+    }
+
+    pub(super) fn finish_preparation(&self, player_name: &str, team: Team, snapshot: MapSnapshot) {
+        let mut phase = self.phase.lock().expect("match phase lock poisoned");
+
+        if matches!(*phase, MatchPhase::Preparing) {
+            let mut state = MatchState::default();
+            let _ = state.join_team(player_name, team);
+            *phase = MatchPhase::Active { state, snapshot };
+        }
+    }
+
+    pub(super) fn fail_preparation(&self) {
+        let mut phase = self.phase.lock().expect("match phase lock poisoned");
+
+        if matches!(*phase, MatchPhase::Preparing) {
+            *phase = MatchPhase::Idle;
+        }
+    }
+
+    /// Removes a player from the active match without restoring the map by itself.
+    pub fn remove_player(&self, player_name: &str) {
+        let mut phase = self.phase.lock().expect("match phase lock poisoned");
+
+        if let MatchPhase::Active { state, .. } = &mut *phase {
+            state.remove_player(player_name);
+        }
+    }
+
+    /// Evaluates a movement and applies score/phase transitions atomically.
+    pub(super) fn process_move(
+        &self,
+        config: &Config,
+        player_name: &str,
+        from: Vec3<f64>,
+        to: Vec3<f64>,
+    ) -> MoveEffect {
+        let mut phase = self.phase.lock().expect("match phase lock poisoned");
+        let team = match &*phase {
+            MatchPhase::Active { state, .. } => state.team_of(player_name),
+            _ => None,
+        };
+
+        match evaluate_move(config, team, from, to) {
+            MoveDecision::Allow => MoveEffect::Allow,
+
+            MoveDecision::ReturnToSpawn {
+                target,
+                reset_loadout,
+                message,
+            } => MoveEffect::ReturnToSpawn {
+                target,
+                team,
+                reset_loadout,
+                message,
+            },
+
+            MoveDecision::Score { team, return_to } => {
+                let MatchPhase::Active { state, .. } = &mut *phase else {
+                    return MoveEffect::Allow;
+                };
+                let score = state.add_point(team);
+                let scores = state.scores();
+
+                if score >= config.win_points {
+                    // Move to `Restoring` before releasing the lock so joins and resets
+                    // cannot start another match while the arena is being restored.
+                    let previous = std::mem::replace(&mut *phase, MatchPhase::Restoring);
+                    let MatchPhase::Active { snapshot, .. } = previous else {
+                        unreachable!("phase was Active");
+                    };
+
+                    MoveEffect::Win {
+                        winner: team,
+                        final_scores: scores,
+                        snapshot,
+                    }
+                } else {
+                    MoveEffect::Score {
+                        team,
+                        scores,
+                        return_to,
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn begin_reset_without_players(&self) -> Option<MapSnapshot> {
+        let mut phase = self.phase.lock().expect("match phase lock poisoned");
+        let is_empty_active = matches!(
+            &*phase,
+            MatchPhase::Active { state, .. } if !state.has_team_players()
+        );
+
+        if !is_empty_active {
+            return None;
+        }
+
+        match std::mem::replace(&mut *phase, MatchPhase::Restoring) {
+            MatchPhase::Active { snapshot, .. } => Some(snapshot),
+            _ => unreachable!("phase was Active"),
+        }
+    }
+
+    pub(super) fn finish_restore(&self) {
+        let mut phase = self.phase.lock().expect("match phase lock poisoned");
+
+        if matches!(*phase, MatchPhase::Restoring) {
+            *phase = MatchPhase::Idle;
+        }
+    }
+
+    /// Captures the current `game.area` and overwrites the saved snapshot file.
+    ///
+    /// When a match is active, its in-memory snapshot is updated as well so the final
+    /// restore uses the newly saved area.
+    pub fn save_game_area_snapshot(
+        &self,
+        state: &PluginState,
+        world: &World,
+    ) -> Result<SavedSnapshot, String> {
+        let area = {
+            let config = state.config.read().expect("config lock poisoned");
+            config.game.area
+        };
+
+        let mut phase = self.phase.lock().expect("match phase lock poisoned");
+
+        if matches!(*phase, MatchPhase::Preparing | MatchPhase::Restoring) {
+            return Err("the map is being restored".into());
+        }
+
+        let snapshot = MapSnapshot::capture(world, area)?;
+        let report = SavedSnapshot {
+            blocks: snapshot.block_count(),
+            block_entities: snapshot.block_entity_count(),
+        };
+
+        save_snapshot_file(&state.data_folder, &snapshot)?;
+
+        if let MatchPhase::Active {
+            snapshot: active_snapshot,
+            ..
+        } = &mut *phase
+        {
+            *active_snapshot = snapshot;
+        }
+
+        Ok(report)
+    }
+
+    /// Joins a team and prepares the player, loading or creating the map snapshot on the first join.
+    pub async fn join_team(
+        &self,
+        state: &PluginState,
+        server: &Server,
+        player: &Player,
+        team: Team,
+    ) -> Result<JoinResult, JoinError> {
+        let (game_area, target) = {
+            let config = state.config.read().expect("config lock poisoned");
+
+            if !config.game.enabled {
+                return Err(JoinError::Disabled);
+            }
+
+            (config.game.area, team_spawn_target(&config, team))
+        };
+
+        let player_name = player.get_name();
+
+        match self.begin_join(&player_name, team)? {
+            JoinStart::AlreadyOnTeam(current_team) => {
+                return Ok(JoinResult::AlreadyOnTeam(current_team));
+            }
+
+            JoinStart::Active => {}
+
+            JoinStart::Prepare => {
+                let world = player.get_world();
+                match prepare_match_snapshot(&state.data_folder, server, &world, game_area).await {
+                    Ok(snapshot) => {
+                        self.finish_preparation(&player_name, team, snapshot);
+                    }
+
+                    Err(err) => {
+                        self.fail_preparation();
+                        error!("Failed to prepare game.area snapshot for the new match: {err}");
+                        return Err(JoinError::SnapshotFailed(err));
+                    }
+                }
+            }
+        }
+
+        let texts = state.texts.read().expect("texts lock poisoned").clone();
+
+        reset_player_at_spawn(player, Some(team), target, &texts).await;
+        refresh_all_scoreboards(state, server);
+
+        Ok(JoinResult::Joined)
+    }
+
+    /// Announces the winner and final score, restores `game.area`, teleports everyone to
+    /// the waiting spawn and returns the manager to `Idle`.
+    pub async fn finish_game(
+        &self,
+        state: &PluginState,
+        server: &Server,
+        winner: Team,
+        final_scores: Scores,
+        snapshot: MapSnapshot,
+    ) {
+        let (wait_target, texts) = {
+            let config = state.config.read().expect("config lock poisoned");
+            let texts = state.texts.read().expect("texts lock poisoned").clone();
+            (wait_spawn_target(&config), texts)
+        };
+
+        let blue = final_scores.get(Team::Blue).to_string();
+        let red = final_scores.get(Team::Red).to_string();
+        let winner_message = texts.format_message(
+            &texts.messages.winner,
+            &[
+                ("team", winner.display_name()),
+                ("blue", &blue),
+                ("red", &red),
+            ],
+        );
+
+        for player in server.get_all_players() {
+            player.send_system_message(text::component(&winner_message), false);
+        }
+
+        // Move everyone out of the arena and restore the lobby kit before restoring blocks.
+        for player in server.get_all_players() {
+            reset_player_at_spawn(&player, None, wait_target, &texts).await;
+        }
+
+        if let Err(err) = restore_snapshot(&snapshot, server).await {
+            error!("Failed to restore game.area from snapshot: {err}");
+        }
+
+        self.finish_restore();
+        refresh_all_scoreboards(state, server);
+    }
+
+    /// Resets the match when no player remains on either team, restoring `game.area`.
+    pub async fn reset_if_no_team_players(&self, state: &PluginState, server: &Server) {
+        let Some(snapshot) = self.begin_reset_without_players() else {
+            return;
+        };
+
+        info!("No players remain on either team; resetting the match");
+
+        if let Err(err) = restore_snapshot(&snapshot, server).await {
+            error!("Failed to restore game.area while resetting the match: {err}");
+        }
+
+        self.finish_restore();
+        refresh_all_scoreboards(state, server);
+    }
+}
+
+/// Sends the score notification to the scoring player and the other online players.
+pub(super) fn announce_score(
+    server: &Server,
+    scorer: &Player,
+    team: Team,
+    scores: Scores,
+    texts: &Texts,
+) {
+    let player_name = scorer.get_name();
+    let blue = scores.get(Team::Blue).to_string();
+    let red = scores.get(Team::Red).to_string();
+    let team_name = team.display_name();
+
+    let personal = texts.format_message(
+        &texts.messages.scored_point,
+        &[("team", team_name), ("blue", &blue), ("red", &red)],
+    );
+    scorer.send_system_message(text::component(&personal), false);
+
+    let broadcast = texts.format_message(
+        &texts.messages.team_scored,
+        &[
+            ("player", &player_name),
+            ("team", team_name),
+            ("blue", &blue),
+            ("red", &red),
+        ],
+    );
+
+    for player in server.get_all_players() {
+        if player.get_name() == player_name {
+            continue;
+        }
+
+        player.send_system_message(text::component(&broadcast), false);
+    }
+}

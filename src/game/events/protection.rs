@@ -17,7 +17,7 @@ use pumpkin_plugin_api::{
 
 use crate::{geometry::Vec3, state::PluginState};
 
-use super::rules::is_protected_position;
+use super::super::rules::is_protected_position;
 
 /// Cancels block changes inside protected areas while the game is enabled.
 pub(super) struct BlockProtectionHandler {

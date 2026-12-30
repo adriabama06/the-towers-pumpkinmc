@@ -1,11 +1,14 @@
 //! Sidebar scoreboard lines and Java/Bedrock rendering.
 
 use pumpkin_plugin_api::{
-    Player,
+    Player, Server,
     scoreboard::{BedrockDisplaySlot, BedrockSortOrder, DisplaySlot, RenderType, Scoreboard},
 };
 
-use crate::text::{self, Texts};
+use crate::{
+    state::PluginState,
+    text::{self, Texts},
+};
 
 use super::team::{Scores, Team};
 
@@ -133,5 +136,38 @@ pub(super) fn refresh_player_scoreboard(
             scoreboard.clear_display_slot(BedrockDisplaySlot::Sidebar);
             scoreboard.remove_objective(SCOREBOARD_OBJECTIVE);
         }
+    }
+}
+
+/// Refreshes the sidebar scoreboard for one player.
+pub fn refresh_scoreboard(state: &PluginState, player: &Player) {
+    let name = player.get_name();
+    let enabled = state
+        .config
+        .read()
+        .expect("config lock poisoned")
+        .game
+        .enabled;
+    let texts = state.texts.read().expect("texts lock poisoned").clone();
+    let team = state.matches.team_of(&name);
+    let scores = state.matches.scores();
+
+    refresh_player_scoreboard(player, enabled, &texts, scores, team);
+}
+
+/// Refreshes the sidebar scoreboard for every online player.
+pub fn refresh_all_scoreboards(state: &PluginState, server: &Server) {
+    let enabled = state
+        .config
+        .read()
+        .expect("config lock poisoned")
+        .game
+        .enabled;
+    let texts = state.texts.read().expect("texts lock poisoned").clone();
+    let scores = state.matches.scores();
+
+    for player in server.get_all_players() {
+        let team = state.matches.team_of(&player.get_name());
+        refresh_player_scoreboard(&player, enabled, &texts, scores, team);
     }
 }

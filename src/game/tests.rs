@@ -1,11 +1,12 @@
 use super::{
+    lifecycle::{JoinError, JoinStart, MatchManager, MoveEffect},
     rules::{
-        MoveMessage, MoveOutcome, are_teammates, evaluate_move, is_protected_position,
+        MoveDecision, MoveMessage, are_teammates, evaluate_move, is_protected_position,
         is_wait_area_position, team_spawn_target, wait_spawn_target,
     },
     scoreboard::scoreboard_lines,
     snapshot::MapSnapshot,
-    state::GameState,
+    state::MatchState,
     team::{Scores, Team},
 };
 
@@ -31,6 +32,20 @@ fn outside(cuboid: crate::geometry::Cuboid) -> Vec3<f64> {
         f64::from(cuboid.min.y) + 0.5,
         f64::from(cuboid.min.z) + 0.5,
     )
+}
+
+fn active_manager(config: &Config) -> MatchManager {
+    let manager = MatchManager::new();
+    assert_eq!(
+        manager.begin_join("alice", Team::Blue),
+        Ok(JoinStart::Prepare)
+    );
+    manager.finish_preparation(
+        "alice",
+        Team::Blue,
+        MapSnapshot::synthetic(config.game.area),
+    );
+    manager
 }
 
 #[test]
@@ -76,8 +91,8 @@ fn team_armor_uses_vanilla_dye_colors() {
 }
 
 #[test]
-fn scores_accumulate_and_reset_clears_teams() {
-    let mut state = GameState::default();
+fn match_state_accumulates_scores() {
+    let mut state = MatchState::default();
     state.join_team("alice", Team::Blue).unwrap();
     state.join_team("bob", Team::Red).unwrap();
 
@@ -86,21 +101,11 @@ fn scores_accumulate_and_reset_clears_teams() {
     assert_eq!(state.add_point(Team::Red), 1);
     assert_eq!(state.scores().blue, 2);
     assert_eq!(state.scores().red, 1);
-
-    state.reset();
-
-    assert_eq!(state.scores(), Scores::default());
-    assert_eq!(state.team_of("alice"), None);
-    assert_eq!(state.team_of("bob"), None);
-
-    // Everyone can join a team again after the match resets.
-    assert_eq!(state.join_team("alice", Team::Red), Ok(()));
-    assert_eq!(state.team_of("alice"), Some(Team::Red));
 }
 
 #[test]
 fn players_cannot_switch_teams() {
-    let mut state = GameState::default();
+    let mut state = MatchState::default();
 
     assert_eq!(state.join_team("alice", Team::Blue), Ok(()));
     assert_eq!(state.join_team("alice", Team::Red), Err(Team::Blue));
@@ -111,87 +116,82 @@ fn players_cannot_switch_teams() {
 #[test]
 fn unassigned_player_is_kept_in_wait_area() {
     let config = test_config();
-    let mut state = GameState::default();
 
-    let outcome = evaluate_move(
+    let decision = evaluate_move(
         &config,
-        &mut state,
-        "alice",
+        None,
         config.wait.spawn,
         Vec3::<f64>::new(50.0, 64.0, 0.0),
     );
 
     assert_eq!(
-        outcome.teleport_to.map(|target| target.position),
-        Some(config.wait.spawn)
+        decision,
+        MoveDecision::ReturnToSpawn {
+            target: wait_spawn_target(&config),
+            reset_loadout: true,
+            message: None,
+        }
     );
-    assert!(outcome.reset_player);
-    assert_eq!(outcome.scored, None);
-    assert_eq!(outcome.winner, None);
 
-    let outcome = evaluate_move(
+    let decision = evaluate_move(
         &config,
-        &mut state,
-        "alice",
+        None,
         Vec3::<f64>::new(0.0, 64.0, 0.0),
         Vec3::<f64>::new(1.0, 64.0, 0.0),
     );
 
-    assert_eq!(outcome, MoveOutcome::default());
+    assert_eq!(decision, MoveDecision::Allow);
 }
 
 #[test]
 fn team_player_entering_wait_area_returns_to_team_spawn() {
     let config = test_config();
-    let mut state = GameState::default();
-    state.join_team("alice", Team::Blue).unwrap();
 
-    let outcome = evaluate_move(
+    let decision = evaluate_move(
         &config,
-        &mut state,
-        "alice",
+        Some(Team::Blue),
         config.teams.blue.spawn,
         Vec3::<f64>::new(0.0, 64.0, 0.0),
     );
 
     assert_eq!(
-        outcome.teleport_to,
-        Some(team_spawn_target(&config, Team::Blue))
+        decision,
+        MoveDecision::ReturnToSpawn {
+            target: team_spawn_target(&config, Team::Blue),
+            reset_loadout: false,
+            message: None,
+        }
     );
-    assert!(!outcome.reset_player);
 }
 
 #[test]
 fn leaving_game_area_resets_player_and_returns_to_spawn() {
     let config = test_config();
-    let mut state = GameState::default();
+    let outside_game = Vec3::<f64>::new(500.0, 64.0, 0.0);
 
-    let outcome = evaluate_move(
-        &config,
-        &mut state,
-        "alice",
-        config.wait.spawn,
-        Vec3::<f64>::new(500.0, 64.0, 0.0),
-    );
-    assert!(outcome.reset_player);
+    let unassigned = evaluate_move(&config, None, config.wait.spawn, outside_game);
     assert_eq!(
-        outcome.teleport_to.map(|target| target.position),
-        Some(config.wait.spawn)
+        unassigned,
+        MoveDecision::ReturnToSpawn {
+            target: wait_spawn_target(&config),
+            reset_loadout: true,
+            message: None,
+        }
     );
 
-    state.join_team("alice", Team::Blue).unwrap();
-
-    let outcome = evaluate_move(
+    let assigned = evaluate_move(
         &config,
-        &mut state,
-        "alice",
+        Some(Team::Blue),
         config.teams.blue.spawn,
-        Vec3::<f64>::new(500.0, 64.0, 0.0),
+        outside_game,
     );
-    assert!(outcome.reset_player);
     assert_eq!(
-        outcome.teleport_to,
-        Some(team_spawn_target(&config, Team::Blue))
+        assigned,
+        MoveDecision::ReturnToSpawn {
+            target: team_spawn_target(&config, Team::Blue),
+            reset_loadout: true,
+            message: None,
+        }
     );
 }
 
@@ -199,112 +199,215 @@ fn leaving_game_area_resets_player_and_returns_to_spawn() {
 fn disabled_game_does_not_restrict_movement() {
     let mut config = test_config();
     config.game.enabled = false;
-    let mut state = GameState::default();
 
-    let outcome = evaluate_move(
+    let decision = evaluate_move(
         &config,
-        &mut state,
-        "alice",
+        None,
         config.wait.spawn,
         Vec3::<f64>::new(500.0, 64.0, 0.0),
     );
 
-    assert_eq!(outcome, MoveOutcome::default());
+    assert_eq!(decision, MoveDecision::Allow);
 }
 
 #[test]
 fn entering_enemy_cage_scores_and_returns_to_spawn() {
     let config = test_config();
-    let mut state = GameState::default();
-    state.join_team("alice", Team::Blue).unwrap();
-
     let enemy_cage = config.teams.blue.cage;
     let outside_cage = outside(enemy_cage);
     let inside_cage = inside(enemy_cage);
+    let spawn = team_spawn_target(&config, Team::Blue);
 
-    let outcome = evaluate_move(&config, &mut state, "alice", outside_cage, inside_cage);
-    assert_eq!(outcome.scored, Some(Team::Blue));
-    assert_eq!(outcome.scores, Some(Scores { blue: 1, red: 0 }));
-    assert_eq!(outcome.winner, None);
+    let decision = evaluate_move(&config, Some(Team::Blue), outside_cage, inside_cage);
     assert_eq!(
-        outcome.teleport_to,
-        Some(team_spawn_target(&config, Team::Blue))
+        decision,
+        MoveDecision::Score {
+            team: Team::Blue,
+            return_to: spawn,
+        }
     );
-    assert_eq!(state.scores().blue, 1);
+
+    // Staying inside or leaving the cage does not produce another score decision.
+    assert_eq!(
+        evaluate_move(&config, Some(Team::Blue), inside_cage, inside(enemy_cage)),
+        MoveDecision::Allow
+    );
+    assert_eq!(
+        evaluate_move(&config, Some(Team::Blue), inside_cage, outside_cage),
+        MoveDecision::Allow
+    );
+}
+
+#[test]
+fn manager_scores_on_entry_only_once_and_teleports_scorer_back() {
+    let config = test_config();
+    let manager = active_manager(&config);
+    let enemy_cage = config.teams.blue.cage;
+    let outside_cage = outside(enemy_cage);
+    let inside_cage = inside(enemy_cage);
+    let spawn = team_spawn_target(&config, Team::Blue);
+
+    assert_eq!(
+        manager.process_move(&config, "alice", outside_cage, inside_cage),
+        MoveEffect::Score {
+            team: Team::Blue,
+            scores: Scores { blue: 1, red: 0 },
+            return_to: spawn,
+        }
+    );
+    assert_eq!(manager.scores(), Scores { blue: 1, red: 0 });
 
     // Staying inside the cage does not score again.
-    let outcome = evaluate_move(
-        &config,
-        &mut state,
-        "alice",
-        inside_cage,
-        inside(enemy_cage),
-    );
-    assert_eq!(outcome, MoveOutcome::default());
-    assert_eq!(state.scores().blue, 1);
-
-    // Leave the cage and enter again.
-    let outcome = evaluate_move(&config, &mut state, "alice", inside_cage, outside_cage);
-    assert_eq!(outcome, MoveOutcome::default());
-
-    let outcome = evaluate_move(&config, &mut state, "alice", outside_cage, inside_cage);
-    assert_eq!(outcome.scored, Some(Team::Blue));
     assert_eq!(
-        outcome.teleport_to,
-        Some(team_spawn_target(&config, Team::Blue))
+        manager.process_move(&config, "alice", inside_cage, inside(enemy_cage)),
+        MoveEffect::Allow
     );
-    assert_eq!(state.scores().blue, 2);
+
+    // Leaving and entering again scores another point.
+    assert_eq!(
+        manager.process_move(&config, "alice", inside_cage, outside_cage),
+        MoveEffect::Allow
+    );
+    assert_eq!(
+        manager.process_move(&config, "alice", outside_cage, inside_cage),
+        MoveEffect::Score {
+            team: Team::Blue,
+            scores: Scores { blue: 2, red: 0 },
+            return_to: spawn,
+        }
+    );
+}
+
+#[test]
+fn manager_keeps_unassigned_players_in_wait_area_during_active_and_idle() {
+    let config = test_config();
+    let idle = MatchManager::new();
+    let outside_wait = Vec3::<f64>::new(50.0, 64.0, 0.0);
+
+    for manager in [&idle, &active_manager(&config)] {
+        assert_eq!(
+            manager.process_move(&config, "unassigned", config.wait.spawn, outside_wait),
+            MoveEffect::ReturnToSpawn {
+                target: wait_spawn_target(&config),
+                team: None,
+                reset_loadout: true,
+                message: None,
+            }
+        );
+    }
 }
 
 #[test]
 fn entering_own_team_cage_returns_to_spawn_without_scoring() {
     let config = test_config();
-    let mut state = GameState::default();
-    state.join_team("alice", Team::Blue).unwrap();
-
+    let manager = active_manager(&config);
     let own_cage = config.teams.red.cage;
     let outside_cage = outside(own_cage);
     let inside_cage = inside(own_cage);
 
-    let outcome = evaluate_move(&config, &mut state, "alice", outside_cage, inside_cage);
-
-    assert_eq!(outcome.scored, None);
-    assert_eq!(outcome.winner, None);
     assert_eq!(
-        outcome.teleport_to,
-        Some(team_spawn_target(&config, Team::Blue))
+        manager.process_move(&config, "alice", outside_cage, inside_cage),
+        MoveEffect::ReturnToSpawn {
+            target: team_spawn_target(&config, Team::Blue),
+            team: Some(Team::Blue),
+            reset_loadout: false,
+            message: Some(MoveMessage::OwnCage),
+        }
     );
-    assert_eq!(outcome.message, Some(MoveMessage::OwnCage));
-    assert_eq!(state.scores(), Scores::default());
+    assert_eq!(manager.scores(), Scores::default());
 }
 
 #[test]
-fn reaching_win_points_resets_the_match() {
+fn reaching_win_points_enters_restoring_and_blocks_joins_until_restored() {
     let mut config = test_config();
     config.win_points = 2;
-    let mut state = GameState::default();
-    state.join_team("alice", Team::Blue).unwrap();
-    state.join_team("bob", Team::Red).unwrap();
+
+    let manager = active_manager(&config);
+    assert_eq!(manager.begin_join("bob", Team::Red), Ok(JoinStart::Active));
 
     let enemy_cage = config.teams.blue.cage;
     let outside_cage = outside(enemy_cage);
     let inside_cage = inside(enemy_cage);
 
-    let outcome = evaluate_move(&config, &mut state, "alice", outside_cage, inside_cage);
-    assert_eq!(outcome.scored, Some(Team::Blue));
-    assert_eq!(outcome.winner, None);
+    assert!(matches!(
+        manager.process_move(&config, "alice", outside_cage, inside_cage),
+        MoveEffect::Score { .. }
+    ));
+    assert_eq!(
+        manager.process_move(&config, "alice", inside_cage, outside_cage),
+        MoveEffect::Allow
+    );
 
-    evaluate_move(&config, &mut state, "alice", inside_cage, outside_cage);
+    let effect = manager.process_move(&config, "alice", outside_cage, inside_cage);
+    assert_eq!(
+        effect,
+        MoveEffect::Win {
+            winner: Team::Blue,
+            final_scores: Scores { blue: 2, red: 0 },
+            snapshot: MapSnapshot::synthetic(config.game.area),
+        }
+    );
 
-    let outcome = evaluate_move(&config, &mut state, "alice", outside_cage, inside_cage);
+    // The manager is already in `Restoring` before any async restore runs:
+    // teams and scores look empty, and nobody can join or trigger a second restore.
+    assert_eq!(manager.team_of("alice"), None);
+    assert_eq!(manager.scores(), Scores::default());
+    assert_eq!(
+        manager.begin_join("carol", Team::Red),
+        Err(JoinError::RestoringMap)
+    );
+    assert_eq!(manager.begin_reset_without_players(), None);
 
-    assert_eq!(outcome.scored, Some(Team::Blue));
-    assert_eq!(outcome.scores, Some(Scores { blue: 2, red: 0 }));
-    assert_eq!(outcome.winner, Some(Team::Blue));
-    assert_eq!(outcome.teleport_to, None);
-    assert_eq!(state.scores(), Scores::default());
-    assert_eq!(state.team_of("alice"), None);
-    assert_eq!(state.team_of("bob"), None);
+    manager.finish_restore();
+
+    // Once restoration finishes, a new match can be prepared from `Idle`.
+    assert_eq!(
+        manager.begin_join("carol", Team::Red),
+        Ok(JoinStart::Prepare)
+    );
+}
+
+#[test]
+fn first_join_prepares_match_and_failed_preparation_rolls_back() {
+    let config = test_config();
+    let manager = MatchManager::new();
+
+    assert_eq!(manager.scores(), Scores::default());
+    assert_eq!(
+        manager.begin_join("alice", Team::Blue),
+        Ok(JoinStart::Prepare)
+    );
+
+    // While preparing, a second join sees the arena as busy.
+    assert_eq!(
+        manager.begin_join("bob", Team::Red),
+        Err(JoinError::RestoringMap)
+    );
+
+    manager.fail_preparation();
+
+    // Failed preparation leaves no half-initialized match behind.
+    assert_eq!(
+        manager.begin_join("alice", Team::Blue),
+        Ok(JoinStart::Prepare)
+    );
+    manager.finish_preparation(
+        "alice",
+        Team::Blue,
+        MapSnapshot::synthetic(config.game.area),
+    );
+
+    assert_eq!(manager.team_of("alice"), Some(Team::Blue));
+    assert_eq!(
+        manager.begin_join("alice", Team::Blue),
+        Ok(JoinStart::AlreadyOnTeam(Team::Blue))
+    );
+    assert_eq!(
+        manager.begin_join("alice", Team::Red),
+        Err(JoinError::TeamChangeNotAllowed(Team::Blue))
+    );
+    assert_eq!(manager.begin_join("bob", Team::Red), Ok(JoinStart::Active));
+    assert_eq!(manager.team_of("bob"), Some(Team::Red));
 }
 
 #[test]
@@ -415,7 +518,6 @@ fn spawn_protection_does_not_cover_wait_spawn_outside_wait_area() {
 #[test]
 fn wait_area_is_only_active_while_game_is_enabled() {
     let mut config = test_config();
-
     assert!(is_wait_area_position(&config, config.wait.spawn));
     assert!(!is_wait_area_position(&config, config.teams.blue.spawn));
 
@@ -425,40 +527,41 @@ fn wait_area_is_only_active_while_game_is_enabled() {
 
 #[test]
 fn detects_players_on_the_same_team() {
-    let mut state = GameState::default();
-    state.join_team("alice", Team::Blue).unwrap();
-    state.join_team("bob", Team::Blue).unwrap();
-    state.join_team("carol", Team::Red).unwrap();
-
-    assert!(are_teammates(&state, "alice", "bob"));
-    assert!(!are_teammates(&state, "alice", "carol"));
-    assert!(!are_teammates(&state, "alice", "dave"));
+    assert!(are_teammates(Some(Team::Blue), Some(Team::Blue)));
+    assert!(!are_teammates(Some(Team::Blue), Some(Team::Red)));
+    assert!(!are_teammates(None, Some(Team::Blue)));
+    assert!(!are_teammates(None, None));
 }
 
 #[test]
 fn empty_teams_trigger_match_reset_only_while_a_match_is_active() {
     let config = test_config();
-    let mut state = GameState::default();
+    let manager = MatchManager::new();
 
-    assert!(!state.should_reset_without_team_players());
+    assert!(manager.begin_reset_without_players().is_none());
 
-    state.join_team("alice", Team::Blue).unwrap();
-    state.join_team("bob", Team::Red).unwrap();
-    state.add_point(Team::Blue);
-    state.set_map_snapshot(MapSnapshot::synthetic(config.game.area));
+    assert_eq!(
+        manager.begin_join("alice", Team::Blue),
+        Ok(JoinStart::Prepare)
+    );
+    manager.finish_preparation(
+        "alice",
+        Team::Blue,
+        MapSnapshot::synthetic(config.game.area),
+    );
+    assert_eq!(manager.begin_join("bob", Team::Red), Ok(JoinStart::Active));
 
-    assert!(!state.should_reset_without_team_players());
+    manager.remove_player("alice");
+    assert!(manager.begin_reset_without_players().is_none());
 
-    state.remove_player("alice");
-    assert!(!state.should_reset_without_team_players());
-    assert!(state.has_team_players());
+    manager.remove_player("bob");
+    assert!(manager.begin_reset_without_players().is_some());
 
-    state.remove_player("bob");
-    assert!(!state.has_team_players());
-    assert!(state.should_reset_without_team_players());
+    // Already restoring: a second reset must not start concurrently.
+    assert!(manager.begin_reset_without_players().is_none());
 
-    state.set_restoring_map(true);
-    assert!(!state.should_reset_without_team_players());
+    manager.finish_restore();
+    assert!(manager.begin_reset_without_players().is_none());
 }
 
 #[test]

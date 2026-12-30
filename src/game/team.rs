@@ -99,7 +99,7 @@ impl Scores {
         }
     }
 
-    pub(super) fn add_point(&mut self, team: Team) -> u32 {
+    pub fn add_point(&mut self, team: Team) -> u32 {
         let score = match team {
             Team::Blue => &mut self.blue,
             Team::Red => &mut self.red,
@@ -107,10 +107,5 @@ impl Scores {
 
         *score += 1;
         *score
-    }
-
-    pub(super) fn reset(&mut self) {
-        self.blue = 0;
-        self.red = 0;
     }
 }

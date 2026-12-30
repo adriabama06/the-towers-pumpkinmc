@@ -13,11 +13,7 @@ use pumpkin_plugin_api::{
 
 use crate::{geometry::Vec3, state::PluginState, text};
 
-use super::{
-    actions::{JoinOutcome, join_team},
-    rules::is_wait_area_position,
-    team::Team,
-};
+use super::super::{lifecycle::JoinResult, rules::is_wait_area_position, team::Team};
 
 /// Handles wait-area item drops and right-clicking the team selection concrete.
 pub(super) struct LobbyHandler {
@@ -166,13 +162,18 @@ impl EventHandler<PlayerInteractEvent> for LobbyHandler {
             .read()
             .expect("texts lock poisoned")
             .clone();
-        let message = match join_team(&self.state, &server, player, team).await {
-            Ok(JoinOutcome::Joined) => texts.format_message(
+        let message = match self
+            .state
+            .matches
+            .join_team(&self.state, &server, player, team)
+            .await
+        {
+            Ok(JoinResult::Joined) => texts.format_message(
                 &texts.messages.joined_team,
                 &[("team", team.display_name())],
             ),
 
-            Ok(JoinOutcome::AlreadyOnTeam(current_team)) => texts.format_message(
+            Ok(JoinResult::AlreadyOnTeam(current_team)) => texts.format_message(
                 &texts.messages.already_on_team,
                 &[("team", current_team.display_name())],
             ),

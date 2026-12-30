@@ -10,9 +10,8 @@ mod geometry;
 mod state;
 mod text;
 
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 
-use game::GameState;
 use pumpkin_plugin_api::{
     Context, Plugin, PluginMetadata,
     permissions::{FS_READ_DATA, FS_WRITE_DATA},
@@ -20,9 +19,9 @@ use pumpkin_plugin_api::{
 use state::PluginState;
 use tracing::{error, info};
 
-struct PruebaPlugin;
+struct TheTowersPlugin;
 
-impl Plugin for PruebaPlugin {
+impl Plugin for TheTowersPlugin {
     fn new() -> Self {
         Self
     }
@@ -62,7 +61,7 @@ impl Plugin for PruebaPlugin {
         let state = Arc::new(PluginState {
             config: RwLock::new(loaded_config),
             texts: RwLock::new(loaded_texts),
-            game: Mutex::new(GameState::default()),
+            matches: game::MatchManager::new(),
             data_folder,
         });
 
@@ -83,4 +82,4 @@ impl Plugin for PruebaPlugin {
     }
 }
 
-pumpkin_plugin_api::register_plugin!(PruebaPlugin);
+pumpkin_plugin_api::register_plugin!(TheTowersPlugin);

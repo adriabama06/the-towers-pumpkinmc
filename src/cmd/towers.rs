@@ -231,7 +231,11 @@ impl CommandHandler for TowersSaveCommand {
             return Err(CommandError::CommandFailed(text::component(&message)));
         };
 
-        match crate::game::save_game_area_snapshot(&self.state, &world) {
+        match self
+            .state
+            .matches
+            .save_game_area_snapshot(&self.state, &world)
+        {
             Ok(report) => {
                 let blocks = report.blocks.to_string();
                 let entities = report.block_entities.to_string();
