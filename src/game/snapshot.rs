@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pumpkin_plugin_api::{
     Server,
     common::BlockPos as ApiBlockPos,
-    world::{BlockFlags, World},
+    world::{BlockFlags, World, block_state_to_info},
 };
 use tracing::{info, warn};
 
@@ -37,6 +37,20 @@ pub struct SavedSnapshot {
 pub struct RestoreReport {
     pub changed_blocks: usize,
     pub restored_block_entities: usize,
+}
+
+/// A chest block and its saved NBT captured in a [`MapSnapshot`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedChest {
+    pub pos: Vec3<i32>,
+    pub block_state: u16,
+    pub nbt: Vec<u8>,
+}
+
+/// Returns whether a Minecraft block registry name represents a chest block.
+pub(crate) fn is_chest_block_name(name: &str) -> bool {
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    matches!(name, "chest" | "trapped_chest")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +87,26 @@ impl SnapshotLayout {
 
     fn volume(self) -> usize {
         self.volume
+    }
+
+    fn index_of(self, pos: Vec3<i32>) -> Option<usize> {
+        if pos.x < self.min.x
+            || pos.x > self.max.x
+            || pos.y < self.min.y
+            || pos.y > self.max.y
+            || pos.z < self.min.z
+            || pos.z > self.max.z
+        {
+            return None;
+        }
+
+        let size_x = usize::try_from(i64::from(self.max.x) - i64::from(self.min.x) + 1).ok()?;
+        let size_z = usize::try_from(i64::from(self.max.z) - i64::from(self.min.z) + 1).ok()?;
+        let dx = usize::try_from(i64::from(pos.x) - i64::from(self.min.x)).ok()?;
+        let dy = usize::try_from(i64::from(pos.y) - i64::from(self.min.y)).ok()?;
+        let dz = usize::try_from(i64::from(pos.z) - i64::from(self.min.z)).ok()?;
+
+        Some((dy * size_z + dz) * size_x + dx)
     }
 }
 
@@ -234,6 +268,38 @@ impl MapSnapshot {
 
     pub fn block_entity_count(&self) -> usize {
         self.block_entities.len()
+    }
+
+    /// Returns the saved block state ID at `pos`, if `pos` is inside the snapshot area.
+    pub fn block_state_at(&self, pos: Vec3<i32>) -> Option<u16> {
+        let index = self.layout.index_of(pos)?;
+        self.blocks.get(index).copied()
+    }
+
+    /// Collects all saved block entities whose original block state matches `is_chest`.
+    pub fn saved_chests_where(&self, mut is_chest: impl FnMut(u16) -> bool) -> Vec<SavedChest> {
+        self.block_entities
+            .iter()
+            .filter_map(|(&pos, nbt)| {
+                let block_state = self.block_state_at(pos)?;
+                if is_chest(block_state) {
+                    Some(SavedChest {
+                        pos,
+                        block_state,
+                        nbt: nbt.clone(),
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// Collects all original map chests stored in this snapshot.
+    pub fn saved_chests(&self) -> Vec<SavedChest> {
+        self.saved_chests_where(|state_id| {
+            block_state_to_info(state_id).is_some_and(|info| is_chest_block_name(&info.name))
+        })
     }
 
     #[cfg(test)]
@@ -449,17 +515,51 @@ pub async fn prepare_match_snapshot(
     }
 }
 
-/// Restores a saved snapshot into its world and removes non-player entities.
-pub async fn restore_snapshot(snapshot: &MapSnapshot, server: &Server) -> Result<(), String> {
-    let world = server.get_world_by_name(snapshot.world_name()).or_else(|| {
+/// Resolves a world by name, falling back to the world of the first online player.
+pub fn resolve_world(server: &Server, world_name: &str) -> Option<World> {
+    server.get_world_by_name(world_name).or_else(|| {
         server
             .get_all_players()
             .first()
             .map(|player| player.get_world())
-    });
+    })
+}
 
-    let world =
-        world.ok_or_else(|| format!("world '{}' is not available", snapshot.world_name()))?;
+/// Regenerates all original map chests from `chests`, leaving player-placed chests untouched.
+pub async fn restore_chests(world: &World, chests: &[SavedChest]) -> usize {
+    let mut restored = 0;
+
+    for chest in chests {
+        let api_pos = ApiBlockPos {
+            x: chest.pos.x,
+            y: chest.pos.y,
+            z: chest.pos.z,
+        };
+        let current = world.get_block_state_id(api_pos);
+
+        if current != chest.block_state {
+            world.remove_block_entity(api_pos);
+            world
+                .set_block_state(api_pos, chest.block_state, BlockFlags::NOTIFY_LISTENERS)
+                .await;
+        }
+
+        match world.set_block_entity_nbt(api_pos, &chest.nbt) {
+            Ok(()) => restored += 1,
+            Err(err) => warn!(
+                "Failed to regenerate chest at ({}, {}, {}): {err}",
+                chest.pos.x, chest.pos.y, chest.pos.z
+            ),
+        }
+    }
+
+    restored
+}
+
+/// Restores a saved snapshot into its world and removes non-player entities.
+pub async fn restore_snapshot(snapshot: &MapSnapshot, server: &Server) -> Result<(), String> {
+    let world = resolve_world(server, snapshot.world_name())
+        .ok_or_else(|| format!("world '{}' is not available", snapshot.world_name()))?;
 
     let report = snapshot.restore(&world).await?;
 
@@ -577,5 +677,42 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&data_folder).expect("clean temp dir");
+    }
+
+    #[test]
+    fn block_state_at_matches_capture_order_and_extracts_chests() {
+        let mut snapshot = test_snapshot();
+        // Layout is 2..=3 on X, 3..=4 on Y, 4..=5 on Z -> blocks [0..8].
+        // (2,3,4)=0, (3,3,4)=1, (2,3,5)=2, (3,3,5)=3, (2,4,4)=4, (3,4,4)=5, (2,4,5)=6, (3,4,5)=7.
+        assert_eq!(snapshot.block_state_at(Vec3::new(2, 3, 4)), Some(0));
+        assert_eq!(snapshot.block_state_at(Vec3::new(3, 3, 4)), Some(1));
+        assert_eq!(snapshot.block_state_at(Vec3::new(2, 3, 5)), Some(2));
+        assert_eq!(snapshot.block_state_at(Vec3::new(3, 4, 5)), Some(7));
+        assert_eq!(snapshot.block_state_at(Vec3::new(1, 3, 4)), None);
+
+        snapshot
+            .block_entities
+            .insert(Vec3::new(3, 4, 5), vec![9, 8, 7]);
+
+        // Pretend state 7 is a chest and state 0 is a furnace.
+        let chests = snapshot.saved_chests_where(|state| state == 7);
+        assert_eq!(
+            chests,
+            vec![SavedChest {
+                pos: Vec3::new(3, 4, 5),
+                block_state: 7,
+                nbt: vec![9, 8, 7],
+            }]
+        );
+    }
+
+    #[test]
+    fn identifies_chest_block_names() {
+        assert!(is_chest_block_name("minecraft:chest"));
+        assert!(is_chest_block_name("chest"));
+        assert!(is_chest_block_name("minecraft:trapped_chest"));
+        assert!(is_chest_block_name("trapped_chest"));
+        assert!(!is_chest_block_name("minecraft:ender_chest"));
+        assert!(!is_chest_block_name("minecraft:barrel"));
     }
 }

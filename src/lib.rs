@@ -11,7 +11,7 @@ mod sounds;
 mod state;
 mod text;
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use pumpkin_plugin_api::{
     Context, Plugin, PluginMetadata,
@@ -20,11 +20,15 @@ use pumpkin_plugin_api::{
 use state::PluginState;
 use tracing::{error, info};
 
-struct TheTowersPlugin;
+struct TheTowersPlugin {
+    state: OnceLock<Arc<PluginState>>,
+}
 
 impl Plugin for TheTowersPlugin {
     fn new() -> Self {
-        Self
+        Self {
+            state: OnceLock::new(),
+        }
     }
 
     fn metadata(&self) -> PluginMetadata {
@@ -77,6 +81,8 @@ impl Plugin for TheTowersPlugin {
             data_folder,
         });
 
+        let _ = self.state.set(Arc::clone(&state));
+
         cmd::register(&context, Arc::clone(&state)).await?;
         game::register_handlers(&context, state);
 
@@ -86,6 +92,10 @@ impl Plugin for TheTowersPlugin {
     }
 
     async fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
+        if let Some(state) = self.state.get() {
+            state.matches.stop_event_task();
+        }
+
         // The saved game.area snapshot stays on disk and is restored when the next match
         // starts, so plugin shutdown does not restore or delete anything here.
         info!("The Towers plugin unloaded.");

@@ -16,6 +16,13 @@ pub const SETTABLE_KEYS: &[&str] = &[
     "teams.blue.cage",
     "teams.red.spawn",
     "teams.red.cage",
+    "events.xp_orb.interval_seconds",
+    "events.xp_orb.position",
+    "events.xp_orb.amount",
+    "events.iron_ingot.interval_seconds",
+    "events.iron_ingot.position",
+    "events.iron_ingot.amount",
+    "events.chest_refill.interval_seconds",
 ];
 
 /// Returns whether a config key expects integer block coordinates.
@@ -105,6 +112,77 @@ pub fn update_config_text(contents: &str, key: &str, raw_value: &str) -> Result<
             update_cuboid(&mut document, &["teams", "red", "cage"], raw_value)?;
         }
 
+        "events.xp_orb.interval_seconds" => {
+            let seconds = parse_interval_seconds("events.xp_orb.interval_seconds", raw_value)?;
+
+            set_or_insert_path(
+                &mut document,
+                &["events", "xp_orb", "interval_seconds"],
+                Value::from(seconds),
+            )?;
+        }
+
+        "events.xp_orb.position" => {
+            let point = parse_point(raw_value)?;
+
+            set_or_insert_path(
+                &mut document,
+                &["events", "xp_orb", "position"],
+                Value::Array(point_array(point)),
+            )?;
+        }
+
+        "events.xp_orb.amount" => {
+            let amount = parse_xp_amount(raw_value)?;
+
+            set_or_insert_path(
+                &mut document,
+                &["events", "xp_orb", "amount"],
+                Value::from(i64::from(amount)),
+            )?;
+        }
+
+        "events.iron_ingot.interval_seconds" => {
+            let seconds = parse_interval_seconds("events.iron_ingot.interval_seconds", raw_value)?;
+
+            set_or_insert_path(
+                &mut document,
+                &["events", "iron_ingot", "interval_seconds"],
+                Value::from(seconds),
+            )?;
+        }
+
+        "events.iron_ingot.position" => {
+            let point = parse_point(raw_value)?;
+
+            set_or_insert_path(
+                &mut document,
+                &["events", "iron_ingot", "position"],
+                Value::Array(point_array(point)),
+            )?;
+        }
+
+        "events.iron_ingot.amount" => {
+            let amount = parse_iron_amount(raw_value)?;
+
+            set_or_insert_path(
+                &mut document,
+                &["events", "iron_ingot", "amount"],
+                Value::from(i64::from(amount)),
+            )?;
+        }
+
+        "events.chest_refill.interval_seconds" => {
+            let seconds =
+                parse_interval_seconds("events.chest_refill.interval_seconds", raw_value)?;
+
+            set_or_insert_path(
+                &mut document,
+                &["events", "chest_refill", "interval_seconds"],
+                Value::from(seconds),
+            )?;
+        }
+
         other => {
             return Err(format!(
                 "Unknown config key '{other}'. Valid keys: {}",
@@ -142,6 +220,45 @@ fn parse_win_points(raw_value: &str) -> Result<u32, String> {
     }
 
     Ok(points)
+}
+
+fn parse_interval_seconds(key: &str, raw_value: &str) -> Result<i64, String> {
+    let seconds: i64 = raw_value
+        .trim()
+        .parse()
+        .map_err(|_| format!("{key} must be a non-negative integer"))?;
+
+    if seconds < 0 {
+        return Err(format!("{key} must be a non-negative integer"));
+    }
+
+    Ok(seconds)
+}
+
+fn parse_xp_amount(raw_value: &str) -> Result<u32, String> {
+    let amount: u32 = raw_value
+        .trim()
+        .parse()
+        .map_err(|_| "events.xp_orb.amount must be a positive integer".to_string())?;
+
+    if amount == 0 {
+        return Err("events.xp_orb.amount must be greater than 0".into());
+    }
+
+    Ok(amount)
+}
+
+fn parse_iron_amount(raw_value: &str) -> Result<u8, String> {
+    let amount: u8 = raw_value
+        .trim()
+        .parse()
+        .map_err(|_| "events.iron_ingot.amount must be an integer between 1 and 64".to_string())?;
+
+    if amount == 0 || amount > 64 {
+        return Err("events.iron_ingot.amount must be between 1 and 64".into());
+    }
+
+    Ok(amount)
 }
 
 fn split_number_list(raw_value: &str) -> impl Iterator<Item = &str> {
@@ -357,6 +474,31 @@ fn set_path(document: &mut DocumentMut, path: &[&str], value: Value) -> Result<(
         .ok_or_else(|| format!("Missing '{key_path}' in config file"))?;
 
     *item = Item::Value(value);
+
+    Ok(())
+}
+
+fn set_or_insert_path(
+    document: &mut DocumentMut,
+    path: &[&str],
+    value: Value,
+) -> Result<(), String> {
+    let Some((last, sections)) = path.split_last() else {
+        return Err("Empty config key".into());
+    };
+
+    let mut table: &mut Table = document.as_table_mut();
+
+    for section in sections {
+        let entry = table
+            .entry(section)
+            .or_insert_with(|| Item::Table(Table::new()));
+        table = entry
+            .as_table_mut()
+            .ok_or_else(|| format!("'{section}' must be a table in config file"))?;
+    }
+
+    table[last] = Item::Value(value);
 
     Ok(())
 }

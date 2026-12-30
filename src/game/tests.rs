@@ -6,7 +6,7 @@ use super::{
     },
     scoreboard::scoreboard_lines,
     snapshot::MapSnapshot,
-    state::MatchState,
+    state::{DueMatchEvents, MatchState},
     team::{Scores, Team},
 };
 
@@ -44,6 +44,7 @@ fn active_manager(config: &Config) -> MatchManager {
         "alice",
         Team::Blue,
         MapSnapshot::synthetic(config.game.area),
+        Vec::new(),
     );
     manager
 }
@@ -401,6 +402,7 @@ fn first_join_prepares_match_and_failed_preparation_rolls_back() {
         "alice",
         Team::Blue,
         MapSnapshot::synthetic(config.game.area),
+        Vec::new(),
     );
 
     assert_eq!(manager.team_of("alice"), Some(Team::Blue));
@@ -554,6 +556,7 @@ fn empty_teams_trigger_match_reset_only_while_a_match_is_active() {
         "alice",
         Team::Blue,
         MapSnapshot::synthetic(config.game.area),
+        Vec::new(),
     );
     assert_eq!(manager.begin_join("bob", Team::Red), Ok(JoinStart::Active));
 
@@ -624,4 +627,40 @@ fn last_attacker_is_tracked_consumed_and_cleared_on_leave() {
     manager.record_attacker("bob", "alice");
     manager.remove_player("bob");
     assert_eq!(manager.take_last_attacker("bob"), None);
+}
+
+#[test]
+fn periodic_match_events_fire_on_configured_intervals() {
+    let mut state = MatchState::default();
+    let mut events = crate::config::EventsConfig::default();
+    events.xp_orb.interval_seconds = 10;
+    events.xp_orb.position = Vec3::new(1.5, 65.0, -2.5);
+    events.xp_orb.amount = 15;
+    events.iron_ingot.interval_seconds = 30;
+    events.iron_ingot.position = Vec3::new(-4.5, 66.0, 3.5);
+    events.iron_ingot.amount = 2;
+    events.chest_refill.interval_seconds = 300;
+
+    for second in 1..=300 {
+        let due = state.tick_events(&events);
+        let expected = DueMatchEvents {
+            xp_orb: (second % 10 == 0).then_some((events.xp_orb.position, 15)),
+            iron_ingot: (second % 30 == 0).then_some((events.iron_ingot.position, 2)),
+            chest_refill: second % 300 == 0,
+        };
+        assert_eq!(due, expected, "mismatch at second {second}");
+    }
+}
+
+#[test]
+fn zero_interval_disables_periodic_match_events() {
+    let mut state = MatchState::default();
+    let mut events = crate::config::EventsConfig::default();
+    events.xp_orb.interval_seconds = 0;
+    events.iron_ingot.interval_seconds = 0;
+    events.chest_refill.interval_seconds = 0;
+
+    for _ in 0..400 {
+        assert!(state.tick_events(&events).is_empty());
+    }
 }

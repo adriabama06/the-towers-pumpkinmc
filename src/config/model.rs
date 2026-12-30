@@ -45,6 +45,26 @@ spawn = [-100.0, 64.0, 0.0]
 # Enemy cage Red must enter to score a point (located at the blue base).
 # Red players entering it are sent back to their spawn and score a point.
 cage = [[95, 60, -15], [105, 80, -5]]
+
+[events.xp_orb]
+# Interval in seconds between experience orb spawns. Set to 0 to disable.
+interval_seconds = 10
+# Coordinates [x, y, z] where the experience orb spawns (decimals allowed).
+position = [0.0, 64.0, 0.0]
+# Experience points granted by each spawned orb.
+amount = 10
+
+[events.iron_ingot]
+# Interval in seconds between iron ingot spawns. Set to 0 to disable.
+interval_seconds = 30
+# Coordinates [x, y, z] where the iron ingot spawns (decimals allowed).
+position = [0.0, 64.0, 0.0]
+# Number of iron ingots spawned each time (1-64).
+amount = 1
+
+[events.chest_refill]
+# Interval in seconds between regenerating original map chests. Set to 0 to disable.
+interval_seconds = 300
 "#;
 
 /// Main plugin configuration.
@@ -56,6 +76,8 @@ pub struct Config {
     pub win_points: u32,
     pub wait: WaitConfig,
     pub teams: TeamsConfig,
+    #[serde(default)]
+    pub events: EventsConfig,
 }
 
 /// Configuration for the playable game area.
@@ -101,6 +123,68 @@ pub struct TeamConfig {
     pub cage: Cuboid,
 }
 
+/// Configuration for periodic match events.
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct EventsConfig {
+    pub xp_orb: XpOrbEventConfig,
+    pub iron_ingot: IronIngotEventConfig,
+    pub chest_refill: ChestRefillEventConfig,
+}
+
+/// Configuration for the periodic experience orb spawner event.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct XpOrbEventConfig {
+    pub interval_seconds: u64,
+    pub position: Vec3<f64>,
+    pub amount: u32,
+}
+
+impl Default for XpOrbEventConfig {
+    fn default() -> Self {
+        Self {
+            interval_seconds: 10,
+            position: Vec3::new(0.0, 64.0, 0.0),
+            amount: 10,
+        }
+    }
+}
+
+/// Configuration for the periodic iron ingot spawner event.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct IronIngotEventConfig {
+    pub interval_seconds: u64,
+    pub position: Vec3<f64>,
+    pub amount: u8,
+}
+
+impl Default for IronIngotEventConfig {
+    fn default() -> Self {
+        Self {
+            interval_seconds: 30,
+            position: Vec3::new(0.0, 64.0, 0.0),
+            amount: 1,
+        }
+    }
+}
+
+/// Configuration for periodic regeneration of original map chests.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ChestRefillEventConfig {
+    pub interval_seconds: u64,
+}
+
+impl Default for ChestRefillEventConfig {
+    fn default() -> Self {
+        Self {
+            interval_seconds: 300,
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         let zero = Vec3::<f64>::new(0.0, 0.0, 0.0);
@@ -120,6 +204,7 @@ impl Default for Config {
                 blue: zero_team.clone(),
                 red: zero_team,
             },
+            events: EventsConfig::default(),
         }
     }
 }
@@ -134,12 +219,25 @@ impl Config {
         check_point("teams.blue.spawn", self.teams.blue.spawn)?;
         check_point("teams.red.spawn", self.teams.red.spawn)?;
 
+        check_point("events.xp_orb.position", self.events.xp_orb.position)?;
+        if self.events.xp_orb.amount == 0 {
+            return Err("events.xp_orb.amount must be greater than 0".into());
+        }
+
+        check_point(
+            "events.iron_ingot.position",
+            self.events.iron_ingot.position,
+        )?;
+        if self.events.iron_ingot.amount == 0 || self.events.iron_ingot.amount > 64 {
+            return Err("events.iron_ingot.amount must be between 1 and 64".into());
+        }
+
         Ok(())
     }
 
     pub fn summary(&self) -> String {
         format!(
-            "game.enabled={} | game area={}..{} spawn_protection={} | win_points={} | wait spawn={} area={}..{} | blue spawn={} cage={}..{} | red spawn={} cage={}..{}",
+            "game.enabled={} | game area={}..{} spawn_protection={} | win_points={} | wait spawn={} area={}..{} | blue spawn={} cage={}..{} | red spawn={} cage={}..{} | events xp_orb={}s@{}({}) iron_ingot={}s@{}({}) chest_refill={}s",
             self.game.enabled,
             self.game.area.min,
             self.game.area.max,
@@ -154,6 +252,13 @@ impl Config {
             self.teams.red.spawn,
             self.teams.red.cage.min,
             self.teams.red.cage.max,
+            self.events.xp_orb.interval_seconds,
+            self.events.xp_orb.position,
+            self.events.xp_orb.amount,
+            self.events.iron_ingot.interval_seconds,
+            self.events.iron_ingot.position,
+            self.events.iron_ingot.amount,
+            self.events.chest_refill.interval_seconds,
         )
     }
 }

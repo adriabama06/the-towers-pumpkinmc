@@ -23,6 +23,13 @@ fn default_toml_parses_and_validates() {
     assert!(!parsed.game.enabled);
     assert_eq!(parsed.win_points, 8);
     assert_eq!(parsed.game.spawn_protection, 5);
+    assert_eq!(parsed.events.xp_orb.interval_seconds, 10);
+    assert_eq!(parsed.events.xp_orb.position, Vec3::new(0.0, 64.0, 0.0));
+    assert_eq!(parsed.events.xp_orb.amount, 10);
+    assert_eq!(parsed.events.iron_ingot.interval_seconds, 30);
+    assert_eq!(parsed.events.iron_ingot.position, Vec3::new(0.0, 64.0, 0.0));
+    assert_eq!(parsed.events.iron_ingot.amount, 1);
+    assert_eq!(parsed.events.chest_refill.interval_seconds, 300);
 }
 
 #[test]
@@ -69,6 +76,9 @@ cage = [[-105, 60, -5], [-95, 80, 5]]
     assert!(!config.game.enabled);
     assert_eq!(config.game.area, Cuboid::default());
     assert_eq!(config.game.spawn_protection, 5);
+    assert_eq!(config.events.xp_orb.interval_seconds, 10);
+    assert_eq!(config.events.iron_ingot.interval_seconds, 30);
+    assert_eq!(config.events.chest_refill.interval_seconds, 300);
 }
 
 #[test]
@@ -235,7 +245,60 @@ fn rejects_invalid_set_values() {
     assert!(update_config_text(DEFAULT_CONFIG, "game_area", "1 2 3 4 5 6").is_err());
     assert!(update_config_text(DEFAULT_CONFIG, "game.spawn_protection", "-1").is_err());
     assert!(update_config_text(DEFAULT_CONFIG, "game.spawn_protection", "five").is_err());
+    assert!(update_config_text(DEFAULT_CONFIG, "events.xp_orb.interval_seconds", "-1").is_err());
+    assert!(update_config_text(DEFAULT_CONFIG, "events.xp_orb.amount", "0").is_err());
+    assert!(update_config_text(DEFAULT_CONFIG, "events.iron_ingot.amount", "0").is_err());
+    assert!(update_config_text(DEFAULT_CONFIG, "events.iron_ingot.amount", "65").is_err());
+    assert!(
+        update_config_text(DEFAULT_CONFIG, "events.chest_refill.interval_seconds", "-5").is_err()
+    );
     assert!(update_config_text(DEFAULT_CONFIG, "unknown", "1").is_err());
+}
+
+#[test]
+fn updates_event_settings() {
+    let updated = update_config_text(DEFAULT_CONFIG, "events.xp_orb.interval_seconds", "15")
+        .expect("xp interval");
+    let updated = update_config_text(&updated, "events.xp_orb.position", "1.5 70.25 -2.5")
+        .expect("xp position");
+    let updated = update_config_text(&updated, "events.xp_orb.amount", "25").expect("xp amount");
+    let updated = update_config_text(&updated, "events.iron_ingot.interval_seconds", "45")
+        .expect("iron interval");
+    let updated = update_config_text(&updated, "events.iron_ingot.position", "-3.5 65.0 4.5")
+        .expect("iron position");
+    let updated =
+        update_config_text(&updated, "events.iron_ingot.amount", "3").expect("iron amount");
+    let updated = update_config_text(&updated, "events.chest_refill.interval_seconds", "0")
+        .expect("chest refill interval");
+
+    let config = parse(&updated).expect("updated config should parse");
+    assert_eq!(config.events.xp_orb.interval_seconds, 15);
+    assert_eq!(config.events.xp_orb.position, Vec3::new(1.5, 70.25, -2.5));
+    assert_eq!(config.events.xp_orb.amount, 25);
+    assert_eq!(config.events.iron_ingot.interval_seconds, 45);
+    assert_eq!(
+        config.events.iron_ingot.position,
+        Vec3::new(-3.5, 65.0, 4.5)
+    );
+    assert_eq!(config.events.iron_ingot.amount, 3);
+    assert_eq!(config.events.chest_refill.interval_seconds, 0);
+}
+
+#[test]
+fn rejects_invalid_event_amounts() {
+    let bad_xp = DEFAULT_CONFIG.replace("amount = 10", "amount = 0");
+    assert!(
+        parse(&bad_xp)
+            .expect_err("zero xp amount should be rejected")
+            .contains("events.xp_orb.amount")
+    );
+
+    let bad_iron = DEFAULT_CONFIG.replace("amount = 1", "amount = 65");
+    assert!(
+        parse(&bad_iron)
+            .expect_err("iron amount > 64 should be rejected")
+            .contains("events.iron_ingot.amount")
+    );
 }
 
 #[test]

@@ -5,9 +5,73 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::{config::EventsConfig, geometry::Vec3};
+
 use super::team::{Scores, Team};
 
 const KILL_CREDIT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Periodic match events due on a 1-second tick.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(super) struct DueMatchEvents {
+    pub xp_orb: Option<(Vec3<f64>, u32)>,
+    pub iron_ingot: Option<(Vec3<f64>, u8)>,
+    pub chest_refill: bool,
+}
+
+impl DueMatchEvents {
+    pub const fn is_empty(&self) -> bool {
+        self.xp_orb.is_none() && self.iron_ingot.is_none() && !self.chest_refill
+    }
+}
+
+/// Elapsed-second counters for periodic match events.
+#[derive(Debug, Default)]
+struct MatchEventTimers {
+    xp_orb_elapsed: u64,
+    iron_ingot_elapsed: u64,
+    chest_refill_elapsed: u64,
+}
+
+impl MatchEventTimers {
+    fn tick(&mut self, config: &EventsConfig) -> DueMatchEvents {
+        let xp_orb = tick_interval(&mut self.xp_orb_elapsed, config.xp_orb.interval_seconds)
+            .then_some((config.xp_orb.position, config.xp_orb.amount));
+
+        let iron_ingot = tick_interval(
+            &mut self.iron_ingot_elapsed,
+            config.iron_ingot.interval_seconds,
+        )
+        .then_some((config.iron_ingot.position, config.iron_ingot.amount));
+
+        let chest_refill = tick_interval(
+            &mut self.chest_refill_elapsed,
+            config.chest_refill.interval_seconds,
+        );
+
+        DueMatchEvents {
+            xp_orb,
+            iron_ingot,
+            chest_refill,
+        }
+    }
+}
+
+fn tick_interval(elapsed: &mut u64, interval_seconds: u64) -> bool {
+    if interval_seconds == 0 {
+        *elapsed = 0;
+        return false;
+    }
+
+    *elapsed += 1;
+
+    if *elapsed >= interval_seconds {
+        *elapsed = 0;
+        true
+    } else {
+        false
+    }
+}
 
 #[derive(Debug)]
 struct LastAttacker {
@@ -23,6 +87,7 @@ pub(super) struct MatchState {
     teams: BTreeMap<String, Team>,
     scores: Scores,
     last_attackers: BTreeMap<String, LastAttacker>,
+    event_timers: MatchEventTimers,
 }
 
 impl MatchState {
@@ -80,5 +145,10 @@ impl MatchState {
 
     pub fn add_point(&mut self, team: Team) -> u32 {
         self.scores.add_point(team)
+    }
+
+    /// Advances periodic match event timers by one second and returns any due events.
+    pub fn tick_events(&mut self, config: &EventsConfig) -> DueMatchEvents {
+        self.event_timers.tick(config)
     }
 }

@@ -13,14 +13,13 @@ pub const DEFAULT_SOUNDS: &str = r#"# The Towers sound effects
 #
 # Each entry accepts any Minecraft sound identifier (for example
 # "minecraft:ui.toast.challenge_complete") or custom resource-pack sound name.
-# Set enabled = false or name = "" to disable a sound.
+# Set name = "" to disable a sound.
 #
 # Valid categories:
 #   master, music, records, weather, blocks, hostile, neutral, players, ambient, voice, ui
 
 [match_end]
 # Played to every online player when a match finishes (winners and losers).
-enabled = true
 name = "minecraft:ui.toast.challenge_complete"
 category = "master"
 volume = 1.0
@@ -28,7 +27,6 @@ pitch = 1.0
 
 [blocked]
 # Played when a player enters their own cage or tries to leave/enter wait.area.
-enabled = true
 name = "minecraft:entity.villager.no"
 category = "players"
 volume = 1.0
@@ -36,7 +34,6 @@ pitch = 1.0
 
 [kill]
 # Played to the killer when they kill another player.
-enabled = true
 name = "minecraft:entity.experience_orb.pickup"
 category = "players"
 volume = 1.0
@@ -82,7 +79,6 @@ impl SoundCategoryConfig {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SoundConfig {
-    pub enabled: bool,
     pub name: String,
     pub category: SoundCategoryConfig,
     pub volume: f32,
@@ -92,7 +88,6 @@ pub struct SoundConfig {
 impl Default for SoundConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
             name: String::new(),
             category: SoundCategoryConfig::Master,
             volume: 1.0,
@@ -116,11 +111,11 @@ impl SoundConfig {
         Ok(())
     }
 
-    /// Plays this sound at the player's current location when enabled and non-empty.
+    /// Plays this sound at the player's current location when `name` is non-empty.
     pub fn play(&self, player: &Player) {
         let name = self.name.trim();
 
-        if !self.enabled || name.is_empty() {
+        if name.is_empty() {
             return;
         }
 
@@ -141,21 +136,18 @@ impl Default for Sounds {
     fn default() -> Self {
         Self {
             match_end: SoundConfig {
-                enabled: true,
                 name: "minecraft:ui.toast.challenge_complete".into(),
                 category: SoundCategoryConfig::Master,
                 volume: 1.0,
                 pitch: 1.0,
             },
             blocked: SoundConfig {
-                enabled: true,
                 name: "minecraft:entity.villager.no".into(),
                 category: SoundCategoryConfig::Players,
                 volume: 1.0,
                 pitch: 1.0,
             },
             kill: SoundConfig {
-                enabled: true,
                 name: "minecraft:entity.experience_orb.pickup".into(),
                 category: SoundCategoryConfig::Players,
                 volume: 1.0,
@@ -229,11 +221,22 @@ pitch = 1.5
 
         assert_eq!(parsed.match_end, Sounds::default().match_end);
         assert_eq!(parsed.blocked, Sounds::default().blocked);
-        assert!(parsed.kill.enabled);
         assert_eq!(parsed.kill.name, "minecraft:entity.arrow.hit_player");
         assert_eq!(parsed.kill.category, SoundCategoryConfig::Master);
         assert_eq!(parsed.kill.volume, 1.0);
         assert_eq!(parsed.kill.pitch, 1.5);
+    }
+
+    #[test]
+    fn rejects_legacy_enabled_field_and_allows_empty_name() {
+        assert!(
+            parse("[kill]\nenabled = false\n")
+                .expect_err("enabled field should be rejected")
+                .contains("enabled")
+        );
+
+        let parsed = parse("[kill]\nname = \"\"\n").expect("empty name should parse");
+        assert_eq!(parsed.kill.name, "");
     }
 
     #[test]

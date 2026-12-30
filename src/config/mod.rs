@@ -9,7 +9,7 @@ mod model;
 mod tests;
 
 pub use edit::{update_config_text, uses_integer_coordinates};
-pub use model::{Config, DEFAULT_CONFIG};
+pub use model::{Config, DEFAULT_CONFIG, EventsConfig};
 
 pub const CONFIG_FILE_NAME: &str = "config.toml";
 
