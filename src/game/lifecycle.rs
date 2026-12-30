@@ -360,10 +360,12 @@ impl MatchManager {
             return None;
         }
 
+        let chests = due.chest_refill.then(|| Arc::clone(original_chests));
+
         Some(ScheduledMatchAction {
             world_name: snapshot.world_name().to_string(),
             due,
-            chests: due.chest_refill.then(|| Arc::clone(original_chests)),
+            chests,
         })
     }
 
@@ -589,15 +591,19 @@ async fn run_scheduled_match_events(state: &PluginState, server: &Server) {
         return;
     };
 
-    if let Some((pos, amount)) = action.due.xp_orb {
-        world
-            .spawn_experience_orb((pos.x, pos.y, pos.z), amount)
-            .await;
+    if let Some((positions, amount)) = action.due.xp_orb {
+        for pos in positions {
+            world
+                .spawn_experience_orb((pos.x, pos.y, pos.z), amount)
+                .await;
+        }
     }
 
-    if let Some((pos, amount)) = action.due.iron_ingot {
-        let stack = ItemStack::of("iron_ingot", amount);
-        let _ = world.drop_item((pos.x, pos.y, pos.z), stack).await;
+    if let Some((positions, amount)) = action.due.iron_ingot {
+        for pos in positions {
+            let stack = ItemStack::of("iron_ingot", amount);
+            let _ = world.drop_item((pos.x, pos.y, pos.z), stack).await;
+        }
     }
 
     if let Some(chests) = action.chests {

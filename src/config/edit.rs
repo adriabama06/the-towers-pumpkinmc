@@ -17,10 +17,10 @@ pub const SETTABLE_KEYS: &[&str] = &[
     "teams.red.spawn",
     "teams.red.cage",
     "events.xp_orb.interval_seconds",
-    "events.xp_orb.position",
+    "events.xp_orb.positions",
     "events.xp_orb.amount",
     "events.iron_ingot.interval_seconds",
-    "events.iron_ingot.position",
+    "events.iron_ingot.positions",
     "events.iron_ingot.amount",
     "events.chest_refill.interval_seconds",
 ];
@@ -122,14 +122,8 @@ pub fn update_config_text(contents: &str, key: &str, raw_value: &str) -> Result<
             )?;
         }
 
-        "events.xp_orb.position" => {
-            let point = parse_point(raw_value)?;
-
-            set_or_insert_path(
-                &mut document,
-                &["events", "xp_orb", "position"],
-                Value::Array(point_array(point)),
-            )?;
+        "events.xp_orb.positions" => {
+            update_point_list(&mut document, &["events", "xp_orb", "positions"], raw_value)?;
         }
 
         "events.xp_orb.amount" => {
@@ -152,13 +146,11 @@ pub fn update_config_text(contents: &str, key: &str, raw_value: &str) -> Result<
             )?;
         }
 
-        "events.iron_ingot.position" => {
-            let point = parse_point(raw_value)?;
-
-            set_or_insert_path(
+        "events.iron_ingot.positions" => {
+            update_point_list(
                 &mut document,
-                &["events", "iron_ingot", "position"],
-                Value::Array(point_array(point)),
+                &["events", "iron_ingot", "positions"],
+                raw_value,
             )?;
         }
 
@@ -319,6 +311,100 @@ fn make_point(x: f64, y: f64, z: f64) -> Result<Vec3<f64>, String> {
     }
 
     Ok(point)
+}
+
+fn parse_point_list(raw_value: &str) -> Result<Vec<Vec3<f64>>, String> {
+    let trimmed = raw_value.trim();
+
+    if trimmed == "[]"
+        || trimmed.eq_ignore_ascii_case("clear")
+        || trimmed.eq_ignore_ascii_case("none")
+    {
+        return Ok(Vec::new());
+    }
+
+    let numbers = parse_number_list(trimmed)?;
+
+    if numbers.len() % 3 != 0 {
+        return Err(
+            "A position list needs groups of 3 coordinates (x y z ...), 'add x y z', or 'clear'"
+                .into(),
+        );
+    }
+
+    numbers
+        .chunks_exact(3)
+        .map(|chunk| make_point(chunk[0], chunk[1], chunk[2]))
+        .collect()
+}
+
+fn update_point_list(
+    document: &mut DocumentMut,
+    path: &[&str],
+    raw_value: &str,
+) -> Result<(), String> {
+    let trimmed = raw_value.trim();
+    let points = if let Some(rest) = trimmed
+        .strip_prefix("add")
+        .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    {
+        let mut current = get_point_list(document, path)?;
+        current.push(parse_point(rest)?);
+        current
+    } else {
+        parse_point_list(trimmed)?
+    };
+
+    set_or_insert_path(document, path, Value::Array(point_list_array(&points)))
+}
+
+fn get_point_list(document: &DocumentMut, path: &[&str]) -> Result<Vec<Vec3<f64>>, String> {
+    let key_path = path.join(".");
+
+    let Ok(value) = get_value(document, path) else {
+        return Ok(Vec::new());
+    };
+
+    let array = value
+        .as_array()
+        .ok_or_else(|| format!("'{key_path}' must be an array of coordinates"))?;
+
+    let mut points = Vec::with_capacity(array.len());
+
+    for (index, item) in array.iter().enumerate() {
+        let inner = item.as_array().ok_or_else(|| {
+            format!("Entry {index} of '{key_path}' must be an array of 3 coordinates")
+        })?;
+
+        if inner.len() != 3 {
+            return Err(format!(
+                "Entry {index} of '{key_path}' must have 3 coordinates"
+            ));
+        }
+
+        let mut numbers = [0.0; 3];
+
+        for (coordinate, value) in inner.iter().enumerate() {
+            numbers[coordinate] = value
+                .as_float()
+                .or_else(|| value.as_integer().map(|integer| integer as f64))
+                .ok_or_else(|| format!("Entry {index} of '{key_path}' must contain numbers"))?;
+        }
+
+        points.push(make_point(numbers[0], numbers[1], numbers[2])?);
+    }
+
+    Ok(points)
+}
+
+fn point_list_array(points: &[Vec3<f64>]) -> Array {
+    let mut array = Array::new();
+
+    for &point in points {
+        array.push(Value::Array(point_array(point)));
+    }
+
+    array
 }
 
 fn update_cuboid(document: &mut DocumentMut, path: &[&str], raw_value: &str) -> Result<(), String> {

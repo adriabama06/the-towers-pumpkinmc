@@ -99,13 +99,13 @@ area = [[-10, 60, -10], [10, 80, 10]]
 
 [teams.blue]
 spawn = [100.0, 64.0, 0.0]
-# Enemy cage Blue must enter to score a point (located at the red base).
-cage = [[-105, 60, 5], [-95, 80, 15]]
+# Blue team's cage to defend (located at the blue base); Red enters it to score.
+cage = [[95, 60, -15], [105, 80, -5]]
 
 [teams.red]
 spawn = [-100.0, 64.0, 0.0]
-# Enemy cage Red must enter to score a point (located at the blue base).
-cage = [[95, 60, -15], [105, 80, -5]]
+# Red team's cage to defend (located at the red base); Blue enters it to score.
+cage = [[-105, 60, 5], [-95, 80, 15]]
 ```
 
 - Spawn points are floating-point `[x, y, z]` coordinates.
@@ -213,7 +213,7 @@ While `game.enabled = true`:
 - Players cannot damage players on their own team.
 - Players cannot leave `game.area`; leaving resets their inventory, health, hunger and experience, teleports them to their team spawn (or `wait.spawn` if they are not on a team) and gives them the matching loadout: team leather armor for assigned players or the wait inventory for unassigned players.
 - Dying while the game is enabled skips the death screen and immediately performs the same reset, loadout and teleport as leaving `game.area`, with no inventory drops.
-- Entering the enemy team's cage (the team's configured target cage) awards one point to the player's team and teleports them back to their team spawn. The scorer receives a personal message and other players receive a broadcast with the updated score. Entering the team's own cage teleports them back to their team spawn without scoring and shows `You cannot enter your own cage`. Staying inside a cage does not award extra points.
+- Entering the enemy team's cage (the opposing team's configured cage) awards one point to the player's team and teleports them back to their team spawn. The scorer receives a personal message and other players receive a broadcast with the updated score. Entering the team's own cage teleports them back to their team spawn without scoring and shows `You cannot enter your own cage`. Staying inside a cage does not award extra points.
 - When the first player joins a team and no match is in progress, the plugin loads `game_area.snapshot` from its data folder and restores `game.area` from it. If no snapshot file exists yet, the current block states and block entities in `game.area` are captured and saved to that file first. `/towers save` updates that file while the game is disabled or between matches.
 - While the game is enabled, players cannot place, break, interact with, or otherwise modify blocks outside `game.area`, inside `wait.area`, inside either team cage, or within `game.spawn_protection` blocks of either team spawn.
 - Players cannot change teams after joining.

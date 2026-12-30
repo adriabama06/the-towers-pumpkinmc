@@ -35,31 +35,31 @@ area = [[-10, 60, -10], [10, 80, 10]]
 [teams.blue]
 # Blue team's spawn point.
 spawn = [100.0, 64.0, 0.0]
-# Enemy cage Blue must enter to score a point (located at the red base).
-# Blue players entering it are sent back to their spawn and score a point.
-cage = [[-105, 60, 5], [-95, 80, 15]]
+# Blue team's cage to defend (located at the blue base).
+# Red players entering it are sent back to their spawn and score a point.
+cage = [[95, 60, -15], [105, 80, -5]]
 
 [teams.red]
 # Red team's spawn point.
 spawn = [-100.0, 64.0, 0.0]
-# Enemy cage Red must enter to score a point (located at the blue base).
-# Red players entering it are sent back to their spawn and score a point.
-cage = [[95, 60, -15], [105, 80, -5]]
+# Red team's cage to defend (located at the red base).
+# Blue players entering it are sent back to their spawn and score a point.
+cage = [[-105, 60, 5], [-95, 80, 15]]
 
 [events.xp_orb]
 # Interval in seconds between experience orb spawns. Set to 0 to disable.
 interval_seconds = 10
-# Coordinates [x, y, z] where the experience orb spawns (decimals allowed).
-position = [0.0, 64.0, 0.0]
+# Coordinates [[x, y, z], ...] where experience orbs spawn (decimals allowed).
+positions = [[0.0, 64.0, 0.0]]
 # Experience points granted by each spawned orb.
 amount = 10
 
 [events.iron_ingot]
 # Interval in seconds between iron ingot spawns. Set to 0 to disable.
 interval_seconds = 30
-# Coordinates [x, y, z] where the iron ingot spawns (decimals allowed).
-position = [0.0, 64.0, 0.0]
-# Number of iron ingots spawned each time (1-64).
+# Coordinates [[x, y, z], ...] where iron ingots spawn (decimals allowed).
+positions = [[0.0, 64.0, 0.0]]
+# Number of iron ingots spawned at each position (1-64).
 amount = 1
 
 [events.chest_refill]
@@ -137,7 +137,7 @@ pub struct EventsConfig {
 #[serde(deny_unknown_fields, default)]
 pub struct XpOrbEventConfig {
     pub interval_seconds: u64,
-    pub position: Vec3<f64>,
+    pub positions: Vec<Vec3<f64>>,
     pub amount: u32,
 }
 
@@ -145,7 +145,7 @@ impl Default for XpOrbEventConfig {
     fn default() -> Self {
         Self {
             interval_seconds: 10,
-            position: Vec3::new(0.0, 64.0, 0.0),
+            positions: vec![Vec3::new(0.0, 64.0, 0.0)],
             amount: 10,
         }
     }
@@ -156,7 +156,7 @@ impl Default for XpOrbEventConfig {
 #[serde(deny_unknown_fields, default)]
 pub struct IronIngotEventConfig {
     pub interval_seconds: u64,
-    pub position: Vec3<f64>,
+    pub positions: Vec<Vec3<f64>>,
     pub amount: u8,
 }
 
@@ -164,7 +164,7 @@ impl Default for IronIngotEventConfig {
     fn default() -> Self {
         Self {
             interval_seconds: 30,
-            position: Vec3::new(0.0, 64.0, 0.0),
+            positions: vec![Vec3::new(0.0, 64.0, 0.0)],
             amount: 1,
         }
     }
@@ -219,15 +219,16 @@ impl Config {
         check_point("teams.blue.spawn", self.teams.blue.spawn)?;
         check_point("teams.red.spawn", self.teams.red.spawn)?;
 
-        check_point("events.xp_orb.position", self.events.xp_orb.position)?;
+        for (index, &point) in self.events.xp_orb.positions.iter().enumerate() {
+            check_point(&format!("events.xp_orb.positions[{index}]"), point)?;
+        }
         if self.events.xp_orb.amount == 0 {
             return Err("events.xp_orb.amount must be greater than 0".into());
         }
 
-        check_point(
-            "events.iron_ingot.position",
-            self.events.iron_ingot.position,
-        )?;
+        for (index, &point) in self.events.iron_ingot.positions.iter().enumerate() {
+            check_point(&format!("events.iron_ingot.positions[{index}]"), point)?;
+        }
         if self.events.iron_ingot.amount == 0 || self.events.iron_ingot.amount > 64 {
             return Err("events.iron_ingot.amount must be between 1 and 64".into());
         }
@@ -253,14 +254,19 @@ impl Config {
             self.teams.red.cage.min,
             self.teams.red.cage.max,
             self.events.xp_orb.interval_seconds,
-            self.events.xp_orb.position,
+            format_points(&self.events.xp_orb.positions),
             self.events.xp_orb.amount,
             self.events.iron_ingot.interval_seconds,
-            self.events.iron_ingot.position,
+            format_points(&self.events.iron_ingot.positions),
             self.events.iron_ingot.amount,
             self.events.chest_refill.interval_seconds,
         )
     }
+}
+
+fn format_points(points: &[Vec3<f64>]) -> String {
+    let items: Vec<String> = points.iter().map(ToString::to_string).collect();
+    format!("[{}]", items.join(", "))
 }
 
 fn check_point(name: &str, point: Vec3<f64>) -> Result<(), String> {

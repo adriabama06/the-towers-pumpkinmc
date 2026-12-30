@@ -24,10 +24,16 @@ fn default_toml_parses_and_validates() {
     assert_eq!(parsed.win_points, 8);
     assert_eq!(parsed.game.spawn_protection, 5);
     assert_eq!(parsed.events.xp_orb.interval_seconds, 10);
-    assert_eq!(parsed.events.xp_orb.position, Vec3::new(0.0, 64.0, 0.0));
+    assert_eq!(
+        parsed.events.xp_orb.positions,
+        vec![Vec3::new(0.0, 64.0, 0.0)]
+    );
     assert_eq!(parsed.events.xp_orb.amount, 10);
     assert_eq!(parsed.events.iron_ingot.interval_seconds, 30);
-    assert_eq!(parsed.events.iron_ingot.position, Vec3::new(0.0, 64.0, 0.0));
+    assert_eq!(
+        parsed.events.iron_ingot.positions,
+        vec![Vec3::new(0.0, 64.0, 0.0)]
+    );
     assert_eq!(parsed.events.iron_ingot.amount, 1);
     assert_eq!(parsed.events.chest_refill.interval_seconds, 300);
 }
@@ -259,13 +265,19 @@ fn rejects_invalid_set_values() {
 fn updates_event_settings() {
     let updated = update_config_text(DEFAULT_CONFIG, "events.xp_orb.interval_seconds", "15")
         .expect("xp interval");
-    let updated = update_config_text(&updated, "events.xp_orb.position", "1.5 70.25 -2.5")
-        .expect("xp position");
+    let updated = update_config_text(
+        &updated,
+        "events.xp_orb.positions",
+        "1.5 70.25 -2.5 5.0 70.0 2.5",
+    )
+    .expect("xp positions");
+    let updated = update_config_text(&updated, "events.xp_orb.positions", "add 8.0 64.0 0.0")
+        .expect("add xp position");
     let updated = update_config_text(&updated, "events.xp_orb.amount", "25").expect("xp amount");
     let updated = update_config_text(&updated, "events.iron_ingot.interval_seconds", "45")
         .expect("iron interval");
-    let updated = update_config_text(&updated, "events.iron_ingot.position", "-3.5 65.0 4.5")
-        .expect("iron position");
+    let updated = update_config_text(&updated, "events.iron_ingot.positions", "-3.5 65.0 4.5")
+        .expect("iron positions");
     let updated =
         update_config_text(&updated, "events.iron_ingot.amount", "3").expect("iron amount");
     let updated = update_config_text(&updated, "events.chest_refill.interval_seconds", "0")
@@ -273,15 +285,27 @@ fn updates_event_settings() {
 
     let config = parse(&updated).expect("updated config should parse");
     assert_eq!(config.events.xp_orb.interval_seconds, 15);
-    assert_eq!(config.events.xp_orb.position, Vec3::new(1.5, 70.25, -2.5));
+    assert_eq!(
+        config.events.xp_orb.positions,
+        vec![
+            Vec3::new(1.5, 70.25, -2.5),
+            Vec3::new(5.0, 70.0, 2.5),
+            Vec3::new(8.0, 64.0, 0.0),
+        ]
+    );
     assert_eq!(config.events.xp_orb.amount, 25);
     assert_eq!(config.events.iron_ingot.interval_seconds, 45);
     assert_eq!(
-        config.events.iron_ingot.position,
-        Vec3::new(-3.5, 65.0, 4.5)
+        config.events.iron_ingot.positions,
+        vec![Vec3::new(-3.5, 65.0, 4.5)]
     );
     assert_eq!(config.events.iron_ingot.amount, 3);
     assert_eq!(config.events.chest_refill.interval_seconds, 0);
+
+    let cleared = update_config_text(&updated, "events.iron_ingot.positions", "clear")
+        .expect("clear iron positions");
+    let cleared_config = parse(&cleared).expect("cleared config should parse");
+    assert!(cleared_config.events.iron_ingot.positions.is_empty());
 }
 
 #[test]

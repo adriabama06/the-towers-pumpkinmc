@@ -69,8 +69,8 @@ impl Team {
     /// Enemy cage this team must enter to score a point.
     pub fn enemy_cage(self, config: &Config) -> Cuboid {
         match self {
-            Self::Blue => config.teams.blue.cage,
-            Self::Red => config.teams.red.cage,
+            Self::Blue => config.teams.red.cage,
+            Self::Red => config.teams.blue.cage,
         }
     }
 
@@ -78,8 +78,8 @@ impl Team {
     /// without scoring.
     pub fn own_cage(self, config: &Config) -> Cuboid {
         match self {
-            Self::Blue => config.teams.red.cage,
-            Self::Red => config.teams.blue.cage,
+            Self::Blue => config.teams.blue.cage,
+            Self::Red => config.teams.red.cage,
         }
     }
 }

@@ -12,10 +12,10 @@ use super::team::{Scores, Team};
 const KILL_CREDIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Periodic match events due on a 1-second tick.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct DueMatchEvents {
-    pub xp_orb: Option<(Vec3<f64>, u32)>,
-    pub iron_ingot: Option<(Vec3<f64>, u8)>,
+    pub xp_orb: Option<(Vec<Vec3<f64>>, u32)>,
+    pub iron_ingot: Option<(Vec<Vec3<f64>>, u8)>,
     pub chest_refill: bool,
 }
 
@@ -35,14 +35,21 @@ struct MatchEventTimers {
 
 impl MatchEventTimers {
     fn tick(&mut self, config: &EventsConfig) -> DueMatchEvents {
-        let xp_orb = tick_interval(&mut self.xp_orb_elapsed, config.xp_orb.interval_seconds)
-            .then_some((config.xp_orb.position, config.xp_orb.amount));
+        let xp_orb = (!config.xp_orb.positions.is_empty()
+            && tick_interval(&mut self.xp_orb_elapsed, config.xp_orb.interval_seconds))
+        .then(|| (config.xp_orb.positions.clone(), config.xp_orb.amount));
 
-        let iron_ingot = tick_interval(
-            &mut self.iron_ingot_elapsed,
-            config.iron_ingot.interval_seconds,
-        )
-        .then_some((config.iron_ingot.position, config.iron_ingot.amount));
+        let iron_ingot = (!config.iron_ingot.positions.is_empty()
+            && tick_interval(
+                &mut self.iron_ingot_elapsed,
+                config.iron_ingot.interval_seconds,
+            ))
+        .then(|| {
+            (
+                config.iron_ingot.positions.clone(),
+                config.iron_ingot.amount,
+            )
+        });
 
         let chest_refill = tick_interval(
             &mut self.chest_refill_elapsed,

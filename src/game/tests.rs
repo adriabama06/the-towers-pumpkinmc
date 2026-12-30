@@ -218,7 +218,7 @@ fn disabled_game_does_not_restrict_movement() {
 #[test]
 fn entering_enemy_cage_scores_and_returns_to_spawn() {
     let config = test_config();
-    let enemy_cage = config.teams.blue.cage;
+    let enemy_cage = config.teams.red.cage;
     let outside_cage = outside(enemy_cage);
     let inside_cage = inside(enemy_cage);
     let spawn = team_spawn_target(&config, Team::Blue);
@@ -247,7 +247,7 @@ fn entering_enemy_cage_scores_and_returns_to_spawn() {
 fn manager_scores_on_entry_only_once_and_teleports_scorer_back() {
     let config = test_config();
     let manager = active_manager(&config);
-    let enemy_cage = config.teams.blue.cage;
+    let enemy_cage = config.teams.red.cage;
     let outside_cage = outside(enemy_cage);
     let inside_cage = inside(enemy_cage);
     let spawn = team_spawn_target(&config, Team::Blue);
@@ -307,7 +307,7 @@ fn manager_keeps_unassigned_players_in_wait_area_during_active_and_idle() {
 fn entering_own_team_cage_returns_to_spawn_without_scoring() {
     let config = test_config();
     let manager = active_manager(&config);
-    let own_cage = config.teams.red.cage;
+    let own_cage = config.teams.blue.cage;
     let outside_cage = outside(own_cage);
     let inside_cage = inside(own_cage);
 
@@ -332,7 +332,7 @@ fn reaching_win_points_enters_restoring_and_blocks_joins_until_restored() {
     let manager = active_manager(&config);
     assert_eq!(manager.begin_join("bob", Team::Red), Ok(JoinStart::Active));
 
-    let enemy_cage = config.teams.blue.cage;
+    let enemy_cage = config.teams.red.cage;
     let outside_cage = outside(enemy_cage);
     let inside_cage = inside(enemy_cage);
 
@@ -422,7 +422,7 @@ fn first_join_prepares_match_and_failed_preparation_rolls_back() {
 fn team_spawn_faces_away_from_own_cage() {
     let mut config = test_config();
     config.teams.blue.spawn = Vec3::<f64>::new(0.0, 64.0, 0.0);
-    config.teams.red.cage = crate::geometry::Cuboid::from_corners(
+    config.teams.blue.cage = crate::geometry::Cuboid::from_corners(
         Vec3::<i32>::new(-1, 60, -11),
         Vec3::<i32>::new(0, 80, -10),
     );
@@ -634,18 +634,18 @@ fn periodic_match_events_fire_on_configured_intervals() {
     let mut state = MatchState::default();
     let mut events = crate::config::EventsConfig::default();
     events.xp_orb.interval_seconds = 10;
-    events.xp_orb.position = Vec3::new(1.5, 65.0, -2.5);
+    events.xp_orb.positions = vec![Vec3::new(1.5, 65.0, -2.5), Vec3::new(-1.5, 65.0, 2.5)];
     events.xp_orb.amount = 15;
     events.iron_ingot.interval_seconds = 30;
-    events.iron_ingot.position = Vec3::new(-4.5, 66.0, 3.5);
+    events.iron_ingot.positions = vec![Vec3::new(-4.5, 66.0, 3.5), Vec3::new(4.5, 66.0, -3.5)];
     events.iron_ingot.amount = 2;
     events.chest_refill.interval_seconds = 300;
 
     for second in 1..=300 {
         let due = state.tick_events(&events);
         let expected = DueMatchEvents {
-            xp_orb: (second % 10 == 0).then_some((events.xp_orb.position, 15)),
-            iron_ingot: (second % 30 == 0).then_some((events.iron_ingot.position, 2)),
+            xp_orb: (second % 10 == 0).then(|| (events.xp_orb.positions.clone(), 15)),
+            iron_ingot: (second % 30 == 0).then(|| (events.iron_ingot.positions.clone(), 2)),
             chest_refill: second % 300 == 0,
         };
         assert_eq!(due, expected, "mismatch at second {second}");
