@@ -15,7 +15,7 @@ use crate::{
 use super::{
     player::reset_player_at_spawn,
     rules::{
-        MoveDecision, MoveMessage, TeleportTarget, evaluate_move, team_spawn_target,
+        MoveDecision, MoveMessage, MoveSound, TeleportTarget, evaluate_move, team_spawn_target,
         wait_spawn_target,
     },
     scoreboard::refresh_all_scoreboards,
@@ -67,6 +67,7 @@ pub(super) enum MoveEffect {
         team: Option<Team>,
         reset_loadout: bool,
         message: Option<MoveMessage>,
+        sound: Option<MoveSound>,
     },
     Score {
         team: Team,
@@ -190,6 +191,25 @@ impl MatchManager {
         }
     }
 
+    /// Records the most recent player who damaged `victim` during an active match.
+    pub(super) fn record_attacker(&self, victim: &str, attacker: &str) {
+        let mut phase = self.phase.lock().expect("match phase lock poisoned");
+
+        if let MatchPhase::Active { state, .. } = &mut *phase {
+            state.record_attacker(victim, attacker);
+        }
+    }
+
+    /// Consumes the most recent attacker of `victim` if within the kill-credit window.
+    pub(super) fn take_last_attacker(&self, victim: &str) -> Option<String> {
+        let mut phase = self.phase.lock().expect("match phase lock poisoned");
+
+        match &mut *phase {
+            MatchPhase::Active { state, .. } => state.take_last_attacker(victim),
+            _ => None,
+        }
+    }
+
     /// Evaluates a movement and applies score/phase transitions atomically.
     pub(super) fn process_move(
         &self,
@@ -211,11 +231,13 @@ impl MatchManager {
                 target,
                 reset_loadout,
                 message,
+                sound,
             } => MoveEffect::ReturnToSpawn {
                 target,
                 team,
                 reset_loadout,
                 message,
+                sound,
             },
 
             MoveDecision::Score { team, return_to } => {
@@ -374,10 +396,16 @@ impl MatchManager {
         final_scores: Scores,
         snapshot: MapSnapshot,
     ) {
-        let (wait_target, texts) = {
+        let (wait_target, texts, match_end_sound) = {
             let config = state.config.read().expect("config lock poisoned");
             let texts = state.texts.read().expect("texts lock poisoned").clone();
-            (wait_spawn_target(&config), texts)
+            let match_end_sound = state
+                .sounds
+                .read()
+                .expect("sounds lock poisoned")
+                .match_end
+                .clone();
+            (wait_spawn_target(&config), texts, match_end_sound)
         };
 
         let blue = final_scores.get(Team::Blue).to_string();
@@ -393,6 +421,7 @@ impl MatchManager {
 
         for player in server.get_all_players() {
             player.send_system_message(text::component(&winner_message), false);
+            match_end_sound.play(&player);
         }
 
         // Move everyone out of the arena and restore the lobby kit before restoring blocks.

@@ -12,7 +12,7 @@ use pumpkin_plugin_api::{
 };
 use tracing::{error, info};
 
-use crate::{config, state::PluginState, text};
+use crate::{config, sounds, state::PluginState, text};
 
 /// Permission required to run `/towers`.
 pub const PERMISSION_NODE: &str = "thetowers:command.towers";
@@ -281,20 +281,23 @@ impl CommandHandler for TowersReloadCommand {
             .clone();
         let config_result = config::load(data_folder);
         let text_result = text::load(data_folder);
+        let sounds_result = sounds::load(data_folder);
 
-        match (config_result, text_result) {
-            (Ok(new_config), Ok(new_texts)) => {
+        match (config_result, text_result, sounds_result) {
+            (Ok(new_config), Ok(new_texts), Ok(new_sounds)) => {
                 let summary = new_config.summary();
 
                 *self.state.config.write().expect("config lock poisoned") = new_config;
                 *self.state.texts.write().expect("texts lock poisoned") = new_texts.clone();
+                *self.state.sounds.write().expect("sounds lock poisoned") = new_sounds;
 
                 crate::game::refresh_all_scoreboards(&self.state, &server);
 
                 info!(
-                    "Reloaded configuration and texts from {data_folder}/{} and {}: {summary}",
+                    "Reloaded configuration, texts and sounds from {data_folder}/{}, {} and {}: {summary}",
                     config::CONFIG_FILE_NAME,
-                    text::TEXT_FILE_NAME
+                    text::TEXT_FILE_NAME,
+                    sounds::SOUNDS_FILE_NAME
                 );
 
                 sender.send_message(
@@ -308,8 +311,8 @@ impl CommandHandler for TowersReloadCommand {
                 Ok(1)
             }
 
-            (Err(err), _) | (_, Err(err)) => {
-                error!("Failed to reload configuration or texts: {err}");
+            (Err(err), _, _) | (_, Err(err), _) | (_, _, Err(err)) => {
+                error!("Failed to reload configuration, texts or sounds: {err}");
 
                 let message = previous_texts
                     .format_message(&previous_texts.messages.reload_failed, &[("error", &err)]);

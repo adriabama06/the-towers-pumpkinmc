@@ -1,7 +1,7 @@
 use super::{
     lifecycle::{JoinError, JoinStart, MatchManager, MoveEffect},
     rules::{
-        MoveDecision, MoveMessage, are_teammates, evaluate_move, is_protected_position,
+        MoveDecision, MoveMessage, MoveSound, are_teammates, evaluate_move, is_protected_position,
         is_wait_area_position, team_spawn_target, wait_spawn_target,
     },
     scoreboard::scoreboard_lines,
@@ -130,6 +130,7 @@ fn unassigned_player_is_kept_in_wait_area() {
             target: wait_spawn_target(&config),
             reset_loadout: true,
             message: None,
+            sound: Some(MoveSound::Blocked),
         }
     );
 
@@ -160,6 +161,7 @@ fn team_player_entering_wait_area_returns_to_team_spawn() {
             target: team_spawn_target(&config, Team::Blue),
             reset_loadout: false,
             message: None,
+            sound: Some(MoveSound::Blocked),
         }
     );
 }
@@ -176,6 +178,7 @@ fn leaving_game_area_resets_player_and_returns_to_spawn() {
             target: wait_spawn_target(&config),
             reset_loadout: true,
             message: None,
+            sound: None,
         }
     );
 
@@ -191,6 +194,7 @@ fn leaving_game_area_resets_player_and_returns_to_spawn() {
             target: team_spawn_target(&config, Team::Blue),
             reset_loadout: true,
             message: None,
+            sound: None,
         }
     );
 }
@@ -292,6 +296,7 @@ fn manager_keeps_unassigned_players_in_wait_area_during_active_and_idle() {
                 team: None,
                 reset_loadout: true,
                 message: None,
+                sound: Some(MoveSound::Blocked),
             }
         );
     }
@@ -312,6 +317,7 @@ fn entering_own_team_cage_returns_to_spawn_without_scoring() {
             team: Some(Team::Blue),
             reset_loadout: false,
             message: Some(MoveMessage::OwnCage),
+            sound: Some(MoveSound::Blocked),
         }
     );
     assert_eq!(manager.scores(), Scores::default());
@@ -602,4 +608,20 @@ fn scoreboard_lines_use_custom_texts_and_placeholders() {
         scoreboard_lines(&texts, scores, Some(Team::Blue)),
         ["B=1 R=7".to_string(), "You: Blue".to_string()]
     );
+}
+
+#[test]
+fn last_attacker_is_tracked_consumed_and_cleared_on_leave() {
+    let config = test_config();
+    let manager = active_manager(&config);
+
+    assert_eq!(manager.take_last_attacker("bob"), None);
+
+    manager.record_attacker("bob", "alice");
+    assert_eq!(manager.take_last_attacker("bob").as_deref(), Some("alice"));
+    assert_eq!(manager.take_last_attacker("bob"), None);
+
+    manager.record_attacker("bob", "alice");
+    manager.remove_player("bob");
+    assert_eq!(manager.take_last_attacker("bob"), None);
 }

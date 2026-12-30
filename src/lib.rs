@@ -7,6 +7,7 @@ mod cmd;
 mod config;
 mod game;
 mod geometry;
+mod sounds;
 mod state;
 mod text;
 
@@ -58,9 +59,20 @@ impl Plugin for TheTowersPlugin {
 
         info!("Loaded texts from {data_folder}/{}", text::TEXT_FILE_NAME);
 
+        let loaded_sounds = sounds::load(&data_folder).map_err(|err| {
+            error!("Failed to load sounds: {err}");
+            err
+        })?;
+
+        info!(
+            "Loaded sounds from {data_folder}/{}",
+            sounds::SOUNDS_FILE_NAME
+        );
+
         let state = Arc::new(PluginState {
             config: RwLock::new(loaded_config),
             texts: RwLock::new(loaded_texts),
+            sounds: RwLock::new(loaded_sounds),
             matches: game::MatchManager::new(),
             data_folder,
         });

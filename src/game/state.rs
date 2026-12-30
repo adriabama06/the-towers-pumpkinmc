@@ -1,8 +1,19 @@
-//! Per-match player assignments and scores (no map or lifecycle state).
+//! Per-match player assignments, scores and recent attacker credit (no map or lifecycle state).
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use super::team::{Scores, Team};
+
+const KILL_CREDIT_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug)]
+struct LastAttacker {
+    name: String,
+    at: Instant,
+}
 
 /// Teams and scores of an active match.
 ///
@@ -11,6 +22,7 @@ use super::team::{Scores, Team};
 pub(super) struct MatchState {
     teams: BTreeMap<String, Team>,
     scores: Scores,
+    last_attackers: BTreeMap<String, LastAttacker>,
 }
 
 impl MatchState {
@@ -32,6 +44,29 @@ impl MatchState {
 
     pub fn remove_player(&mut self, player_name: &str) {
         self.teams.remove(player_name);
+        self.last_attackers.remove(player_name);
+    }
+
+    /// Records the most recent player who damaged `victim`.
+    pub fn record_attacker(&mut self, victim: &str, attacker: &str) {
+        self.last_attackers.insert(
+            victim.to_string(),
+            LastAttacker {
+                name: attacker.to_string(),
+                at: Instant::now(),
+            },
+        );
+    }
+
+    /// Consumes the most recent attacker of `victim` if the hit happened within the credit window.
+    pub fn take_last_attacker(&mut self, victim: &str) -> Option<String> {
+        let entry = self.last_attackers.remove(victim)?;
+
+        if entry.at.elapsed() <= KILL_CREDIT_TIMEOUT {
+            Some(entry.name)
+        } else {
+            None
+        }
     }
 
     /// Returns whether any player is currently assigned to a team.

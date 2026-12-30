@@ -12,7 +12,7 @@ use crate::{geometry::Vec3, state::PluginState};
 use super::super::{
     lifecycle::{MoveEffect, announce_score},
     player::{apply_loadout, teleport_player},
-    rules::MoveMessage,
+    rules::{MoveMessage, MoveSound},
     scoreboard::refresh_all_scoreboards,
 };
 
@@ -42,7 +42,7 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
         let player = data.player;
         let name = player.get_name();
 
-        let (effect, texts) = {
+        let (effect, texts, blocked_sound) = {
             let config = self.state.config.read().expect("config lock poisoned");
 
             if !config.game.enabled {
@@ -55,9 +55,16 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
                 .read()
                 .expect("texts lock poisoned")
                 .clone();
+            let blocked_sound = self
+                .state
+                .sounds
+                .read()
+                .expect("sounds lock poisoned")
+                .blocked
+                .clone();
             let effect = self.state.matches.process_move(&config, &name, from, to);
 
-            (effect, texts)
+            (effect, texts, blocked_sound)
         };
 
         if matches!(effect, MoveEffect::Allow) {
@@ -75,12 +82,17 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
                 team,
                 reset_loadout,
                 message,
+                sound,
             } => {
                 if reset_loadout {
                     apply_loadout(&player, team, &texts).await;
                 }
 
                 teleport_player(&player, target).await;
+
+                if let Some(MoveSound::Blocked) = sound {
+                    blocked_sound.play(&player);
+                }
 
                 if let Some(message) = message {
                     let template = match message {

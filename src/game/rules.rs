@@ -10,6 +10,12 @@ pub enum MoveMessage {
     OwnCage,
 }
 
+/// Sound effect produced by a movement rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveSound {
+    Blocked,
+}
+
 /// Decision produced by evaluating a movement against the game rules.
 ///
 /// Applying the decision (mutating scores, teleporting, sending messages) is left to
@@ -23,6 +29,7 @@ pub enum MoveDecision {
         target: TeleportTarget,
         reset_loadout: bool,
         message: Option<MoveMessage>,
+        sound: Option<MoveSound>,
     },
     /// Award a point to `team` and send the scorer back to their spawn.
     Score {
@@ -151,6 +158,7 @@ pub fn evaluate_move(
             target: spawn_target(config, team),
             reset_loadout: true,
             message: None,
+            sound: None,
         };
     }
 
@@ -160,6 +168,7 @@ pub fn evaluate_move(
                 target: wait_spawn_target(config),
                 reset_loadout: true,
                 message: None,
+                sound: Some(MoveSound::Blocked),
             };
         }
 
@@ -171,6 +180,7 @@ pub fn evaluate_move(
             target: team_spawn_target(config, team),
             reset_loadout: false,
             message: None,
+            sound: Some(MoveSound::Blocked),
         };
     }
 
@@ -192,6 +202,7 @@ pub fn evaluate_move(
             target: team_spawn_target(config, team),
             reset_loadout: false,
             message: Some(MoveMessage::OwnCage),
+            sound: Some(MoveSound::Blocked),
         };
     }
 

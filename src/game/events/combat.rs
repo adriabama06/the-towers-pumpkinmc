@@ -118,13 +118,30 @@ impl EventHandler<EntityDamageByEntityEvent> for CombatHandler {
         if let Some(attacker) = attacker {
             if self.same_team_players(&target, &attacker) {
                 let _ = event.update(|event| event.cancelled = true);
+                return;
+            }
+
+            let enabled = self
+                .state
+                .config
+                .read()
+                .expect("config lock poisoned")
+                .game
+                .enabled;
+            let target_name = target.get_name();
+            let attacker_name = attacker.get_name();
+
+            if enabled && !data.cancelled && attacker_name != target_name {
+                self.state
+                    .matches
+                    .record_attacker(&target_name, &attacker_name);
             }
         }
     }
 }
 
 impl EventHandler<PlayerDeathEvent> for CombatHandler {
-    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerDeathEvent>) {
+    async fn handle(&self, server: Server, event: EventRef<'_, PlayerDeathEvent>) {
         let Ok(data) = event.get() else {
             return;
         };
@@ -139,10 +156,31 @@ impl EventHandler<PlayerDeathEvent> for CombatHandler {
             .read()
             .expect("texts lock poisoned")
             .clone();
+        let kill_sound = self
+            .state
+            .sounds
+            .read()
+            .expect("sounds lock poisoned")
+            .kill
+            .clone();
+        let killer_name = self
+            .state
+            .matches
+            .take_last_attacker(&data.player.get_name());
 
         // Cancelling the event skips the death screen, inventory drops and death message.
         let _ = event.update(|event| event.cancelled = true);
         respawn_player(&data.player, team, target, &texts).await;
+
+        if let Some(killer_name) = killer_name {
+            if let Some(killer) = server
+                .get_all_players()
+                .into_iter()
+                .find(|player| player.get_name() == killer_name)
+            {
+                kill_sound.play(&killer);
+            }
+        }
     }
 }
 
