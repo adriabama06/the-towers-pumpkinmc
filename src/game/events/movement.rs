@@ -10,7 +10,7 @@ use pumpkin_plugin_api::{
 use crate::{geometry::Vec3, state::PluginState};
 
 use super::super::{
-    lifecycle::{MoveEffect, announce_score},
+    lifecycle::{MoveEffect, announce_score, broadcast_message},
     player::{apply_loadout, teleport_player},
     rules::{MoveMessage, MoveSound},
     scoreboard::refresh_all_scoreboards,
@@ -95,11 +95,21 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
                 }
 
                 if let Some(message) = message {
-                    let template = match message {
-                        MoveMessage::OwnCage => &texts.messages.own_cage,
-                    };
+                    match message {
+                        MoveMessage::OwnCage => {
+                            player.send_system_message(
+                                texts.message_component(&texts.messages.own_cage, &[]),
+                                false,
+                            );
+                        }
 
-                    player.send_system_message(texts.message_component(template, &[]), false);
+                        MoveMessage::LeftMap => {
+                            let _ = self.state.matches.take_last_attacker(&name);
+                            let broadcast = texts
+                                .format_message(&texts.messages.left_map, &[("player", &name)]);
+                            broadcast_message(&server, &broadcast);
+                        }
+                    }
                 }
             }
 

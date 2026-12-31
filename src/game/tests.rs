@@ -194,7 +194,7 @@ fn leaving_game_area_resets_player_and_returns_to_spawn() {
         MoveDecision::ReturnToSpawn {
             target: team_spawn_target(&config, Team::Blue),
             reset_loadout: true,
-            message: None,
+            message: Some(MoveMessage::LeftMap),
             sound: None,
         }
     );
@@ -663,4 +663,36 @@ fn zero_interval_disables_periodic_match_events() {
     for _ in 0..400 {
         assert!(state.tick_events(&events).is_empty());
     }
+}
+
+#[test]
+fn identifies_team_leather_armor_keys_and_colors() {
+    use super::player::{is_leather_armor_key, is_team_armor_color};
+
+    for key in [
+        "leather_helmet",
+        "minecraft:leather_chestplate",
+        "leather_leggings",
+        "minecraft:leather_boots",
+    ] {
+        assert!(is_leather_armor_key(key));
+    }
+
+    for key in [
+        "minecraft:iron_chestplate",
+        "diamond_boots",
+        "minecraft:leather",
+        "minecraft:blue_concrete",
+    ] {
+        assert!(!is_leather_armor_key(key));
+    }
+
+    let blue_bytes = Team::Blue.armor_color().to_be_bytes();
+    let red_bytes = Team::Red.armor_color().to_be_bytes();
+
+    assert!(is_team_armor_color(&blue_bytes, Team::Blue));
+    assert!(!is_team_armor_color(&blue_bytes, Team::Red));
+    assert!(is_team_armor_color(&red_bytes, Team::Red));
+    assert!(!is_team_armor_color(&red_bytes, Team::Blue));
+    assert!(!is_team_armor_color(&[0, 0, 0, 0], Team::Blue));
 }

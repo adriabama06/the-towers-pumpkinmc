@@ -15,7 +15,7 @@ pub const DEFAULT_TEXT: &str = r#"# The Towers text and messages
 # Messages support Minecraft color and style codes with '&' or '§':
 #   &0-&f colors, &l bold, &o italic, &n underline, &m strikethrough, &k obfuscated, &r reset
 #   &x&R&R&G&G&B&B hex colors (or §x§R§R§G§G§B§B)
-# Placeholders such as {team}, {player}, {blue}, {red}, {version}, {key}, {value} and {error}
+# Placeholders such as {team}, {player}, {killer}, {blue}, {red}, {version}, {key}, {value} and {error}
 # are replaced at runtime.
 
 [items]
@@ -41,7 +41,9 @@ game_disabled = "&cThe game is currently disabled."
 restoring_map = "&eThe map is being restored. Try again in a moment."
 snapshot_failed = "&cFailed to snapshot game.area: {error}"
 own_cage = "&cYou cannot enter your own cage"
-scored_point = "&aYou scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
+left_map = "&c{player} fell out of the map!"
+player_killed = "&c{player} was killed by {killer}!"
+player_suicide = "&c{player} committed suicide!"
 team_scored = "&6{player} scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
 winner = "&6Team {team} won the game! &7Final score: &9Blue {blue} &7- &cRed {red}"
 
@@ -102,6 +104,10 @@ pub struct Messages {
     pub restoring_map: String,
     pub snapshot_failed: String,
     pub own_cage: String,
+    pub left_map: String,
+    pub player_killed: String,
+    pub player_suicide: String,
+    #[allow(dead_code)]
     pub scored_point: String,
     pub team_scored: String,
     pub winner: String,
@@ -150,6 +156,9 @@ impl Default for Messages {
             restoring_map: "&eThe map is being restored. Try again in a moment.".into(),
             snapshot_failed: "&cFailed to snapshot game.area: {error}".into(),
             own_cage: "&cYou cannot enter your own cage".into(),
+            left_map: "&c{player} fell out of the map!".into(),
+            player_killed: "&c{player} was killed by {killer}!".into(),
+            player_suicide: "&c{player} committed suicide!".into(),
             scored_point:
                 "&aYou scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
                     .into(),

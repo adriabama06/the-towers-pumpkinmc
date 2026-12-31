@@ -8,6 +8,7 @@ use super::team::Team;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MoveMessage {
     OwnCage,
+    LeftMap,
 }
 
 /// Sound effect produced by a movement rule.
@@ -157,7 +158,7 @@ pub fn evaluate_move(
         return MoveDecision::ReturnToSpawn {
             target: spawn_target(config, team),
             reset_loadout: true,
-            message: None,
+            message: team.map(|_| MoveMessage::LeftMap),
             sound: None,
         };
     }

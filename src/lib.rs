@@ -93,7 +93,7 @@ impl Plugin for TheTowersPlugin {
 
     async fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
         if let Some(state) = self.state.get() {
-            state.matches.stop_event_task();
+            state.matches.stop_scheduled_tasks();
         }
 
         // The saved game.area snapshot stays on disk and is restored when the next match

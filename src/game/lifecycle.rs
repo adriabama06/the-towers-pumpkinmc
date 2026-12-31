@@ -116,6 +116,7 @@ struct ScheduledMatchAction {
 pub struct MatchManager {
     phase: Mutex<MatchPhase>,
     event_task: Mutex<Option<u32>>,
+    restore_task: Mutex<Option<u32>>,
 }
 
 impl Default for MatchManager {
@@ -129,6 +130,7 @@ impl MatchManager {
         Self {
             phase: Mutex::new(MatchPhase::Idle),
             event_task: Mutex::new(None),
+            restore_task: Mutex::new(None),
         }
     }
 
@@ -343,6 +345,40 @@ impl MatchManager {
         }
     }
 
+    fn set_restore_task(&self, task_id: u32) {
+        let previous = self
+            .restore_task
+            .lock()
+            .expect("restore task lock poisoned")
+            .replace(task_id);
+
+        if let Some(previous) = previous {
+            scheduler::cancel_task(previous);
+        }
+    }
+
+    fn clear_restore_task(&self) {
+        *self
+            .restore_task
+            .lock()
+            .expect("restore task lock poisoned") = None;
+    }
+
+    /// Cancels any scheduled in-memory tasks owned by the match manager.
+    pub fn stop_scheduled_tasks(&self) {
+        self.stop_event_task();
+
+        let task_id = self
+            .restore_task
+            .lock()
+            .expect("restore task lock poisoned")
+            .take();
+
+        if let Some(task_id) = task_id {
+            scheduler::cancel_task(task_id);
+        }
+    }
+
     fn tick_match_events(&self, events_config: &EventsConfig) -> Option<ScheduledMatchAction> {
         let mut phase = self.phase.lock().expect("match phase lock poisoned");
 
@@ -463,11 +499,12 @@ impl MatchManager {
         Ok(JoinResult::Joined)
     }
 
-    /// Announces the winner and final score, restores `game.area`, teleports everyone to
-    /// the waiting spawn and returns the manager to `Idle`.
+    /// Teleports everyone to the waiting spawn, announces the winner with the match-end
+    /// sound, and then schedules restoring `game.area` on a later tick before returning
+    /// the manager to `Idle`.
     pub async fn finish_game(
         &self,
-        state: &PluginState,
+        state: &Arc<PluginState>,
         server: &Server,
         winner: Team,
         final_scores: Scores,
@@ -498,22 +535,36 @@ impl MatchManager {
             ],
         );
 
-        for player in server.get_all_players() {
+        let players = server.get_all_players();
+
+        // Move everyone out of the arena and restore the lobby kit first so the match-end
+        // sound plays at the waiting spawn and packets flush before restoring blocks.
+        for player in &players {
+            reset_player_at_spawn(player, None, wait_target, &texts).await;
+        }
+
+        for player in &players {
             player.send_system_message(text::component(&winner_message), false);
-            match_end_sound.play(&player);
+            match_end_sound.play(player);
         }
 
-        // Move everyone out of the arena and restore the lobby kit before restoring blocks.
-        for player in server.get_all_players() {
-            reset_player_at_spawn(&player, None, wait_target, &texts).await;
-        }
-
-        if let Err(err) = restore_snapshot(&snapshot, server).await {
-            error!("Failed to restore game.area from snapshot: {err}");
-        }
-
-        self.finish_restore();
         refresh_all_scoreboards(state, server);
+
+        // Defer the heavy map restoration to a later tick so the current PlayerMoveEvent
+        // finishes and clients receive the teleport, kit, chat message and sound first.
+        let state = Arc::clone(state);
+        let task_id = scheduler::schedule_delayed_task(2, move |server| async move {
+            state.matches.clear_restore_task();
+
+            if let Err(err) = restore_snapshot(&snapshot, &server).await {
+                error!("Failed to restore game.area from snapshot: {err}");
+            }
+
+            state.matches.finish_restore();
+            refresh_all_scoreboards(&state, &server);
+        });
+
+        self.set_restore_task(task_id);
     }
 
     /// Resets the match when no player remains on either team, restoring `game.area`.
@@ -535,7 +586,14 @@ impl MatchManager {
     }
 }
 
-/// Sends the score notification to the scoring player and the other online players.
+/// Broadcasts an already-formatted chat message to every online player.
+pub(super) fn broadcast_message(server: &Server, message: &str) {
+    for player in server.get_all_players() {
+        player.send_system_message(text::component(message), false);
+    }
+}
+
+/// Broadcasts the score notification to every online player.
 pub(super) fn announce_score(
     server: &Server,
     scorer: &Player,
@@ -548,12 +606,6 @@ pub(super) fn announce_score(
     let red = scores.get(Team::Red).to_string();
     let team_name = team.display_name();
 
-    let personal = texts.format_message(
-        &texts.messages.scored_point,
-        &[("team", team_name), ("blue", &blue), ("red", &red)],
-    );
-    scorer.send_system_message(text::component(&personal), false);
-
     let broadcast = texts.format_message(
         &texts.messages.team_scored,
         &[
@@ -564,13 +616,7 @@ pub(super) fn announce_score(
         ],
     );
 
-    for player in server.get_all_players() {
-        if player.get_name() == player_name {
-            continue;
-        }
-
-        player.send_system_message(text::component(&broadcast), false);
-    }
+    broadcast_message(server, &broadcast);
 }
 
 async fn run_scheduled_match_events(state: &PluginState, server: &Server) {

@@ -41,7 +41,58 @@ async fn dyed_leather_piece(item: &str, color: i32) -> ItemStack {
     stack
         .set_component(DataComponent::DyedColor, color.to_be_bytes().to_vec())
         .await;
+    stack.set_unbreakable(true).await;
     stack
+}
+
+pub(crate) fn is_leather_armor_key(registry_key: &str) -> bool {
+    let key = registry_key
+        .strip_prefix("minecraft:")
+        .unwrap_or(registry_key);
+
+    matches!(
+        key,
+        "leather_helmet" | "leather_chestplate" | "leather_leggings" | "leather_boots"
+    )
+}
+
+pub(crate) fn is_team_armor_color(dyed_color_bytes: &[u8], team: Team) -> bool {
+    dyed_color_bytes == team.armor_color().to_be_bytes()
+}
+
+async fn is_team_leather_armor(item: &ItemStack, team: Team) -> bool {
+    let key = item.get_registry_key().await;
+
+    if !is_leather_armor_key(&key) {
+        return false;
+    }
+
+    item.get_components().await.into_iter().any(|entry| {
+        entry.component == DataComponent::DyedColor && is_team_armor_color(&entry.value, team)
+    })
+}
+
+/// Drops all items from `player`'s inventory at their current position except their
+/// team's dyed leather armor.
+pub async fn drop_death_items(player: &Player, team: Team) {
+    let world = player.get_world();
+    let pos = player.get_position();
+    let inventory = player.get_inventory();
+
+    let items = inventory
+        .get_storage_contents()
+        .into_iter()
+        .chain(inventory.get_armor_contents())
+        .chain([inventory.get_off_hand(), inventory.get_cursor_item()])
+        .flatten();
+
+    for item in items {
+        if item.get_count().await == 0 || is_team_leather_armor(&item, team).await {
+            continue;
+        }
+
+        let _ = world.drop_item_naturally(pos, item).await;
+    }
 }
 
 /// Clears the player and equips one dyed leather piece in every armor slot.

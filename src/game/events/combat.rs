@@ -14,7 +14,8 @@ use pumpkin_plugin_api::{
 use crate::{geometry::Vec3, state::PluginState};
 
 use super::super::{
-    player::{keep_wait_player_full, respawn_player, respawn_target},
+    lifecycle::broadcast_message,
+    player::{drop_death_items, keep_wait_player_full, respawn_player, respawn_target},
     rules::{are_teammates, is_wait_area_position},
 };
 
@@ -163,23 +164,40 @@ impl EventHandler<PlayerDeathEvent> for CombatHandler {
             .expect("sounds lock poisoned")
             .kill
             .clone();
-        let killer_name = self
-            .state
-            .matches
-            .take_last_attacker(&data.player.get_name());
+        let victim_name = data.player.get_name();
+        let killer_name = self.state.matches.take_last_attacker(&victim_name);
 
-        // Cancelling the event skips the death screen, inventory drops and death message.
+        // Cancelling the event skips the death screen, vanilla drops and vanilla death message.
         let _ = event.update(|event| event.cancelled = true);
+
+        if let Some(team) = team {
+            drop_death_items(&data.player, team).await;
+        }
+
         respawn_player(&data.player, team, target, &texts).await;
 
-        if let Some(killer_name) = killer_name {
-            if let Some(killer) = server
-                .get_all_players()
-                .into_iter()
-                .find(|player| player.get_name() == killer_name)
-            {
-                kill_sound.play(&killer);
-            }
+        if team.is_some() {
+            let message = match &killer_name {
+                Some(killer_name) => {
+                    if let Some(killer) = server
+                        .get_all_players()
+                        .into_iter()
+                        .find(|player| player.get_name() == *killer_name)
+                    {
+                        kill_sound.play(&killer);
+                    }
+
+                    texts.format_message(
+                        &texts.messages.player_killed,
+                        &[("player", &victim_name), ("killer", killer_name)],
+                    )
+                }
+
+                None => texts
+                    .format_message(&texts.messages.player_suicide, &[("player", &victim_name)]),
+            };
+
+            broadcast_message(&server, &message);
         }
     }
 }
