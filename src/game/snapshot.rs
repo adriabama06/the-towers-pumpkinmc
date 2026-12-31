@@ -1,6 +1,10 @@
 //! Map snapshots used to restore `game.area` when a match ends.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+};
 
 use pumpkin_plugin_api::{
     Server,
@@ -13,6 +17,12 @@ use crate::geometry::{Cuboid, Vec3};
 
 /// File inside the plugin data folder where the pristine `game.area` snapshot is stored.
 pub const SNAPSHOT_FILE_NAME: &str = "game_area.snapshot";
+
+/// Marker file created while a match is active and removed after a clean restore.
+///
+/// If this file is still present when a new match starts (for example after a crash or
+/// unclean shutdown), the plugin performs a full snapshot restore before starting.
+pub const DIRTY_MARKER_FILE_NAME: &str = "game_area.dirty";
 
 const SNAPSHOT_MAGIC: &[u8; 8] = b"TWRSNP01";
 
@@ -179,6 +189,30 @@ impl<'a> ByteReader<'a> {
 
         self.read_exact(len)
     }
+}
+
+/// Marks the arena as dirty on disk while a match is active.
+pub fn mark_arena_dirty(data_folder: &str) -> Result<(), String> {
+    let path = format!("{data_folder}/{DIRTY_MARKER_FILE_NAME}");
+
+    std::fs::write(&path, b"1")
+        .map_err(|err| format!("Failed to write dirty marker '{path}': {err}"))
+}
+
+/// Clears the dirty marker on disk after a clean restore or snapshot save.
+pub fn clear_arena_dirty(data_folder: &str) -> Result<(), String> {
+    let path = format!("{data_folder}/{DIRTY_MARKER_FILE_NAME}");
+
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!("Failed to remove dirty marker '{path}': {err}")),
+    }
+}
+
+/// Returns whether the arena dirty marker is present on disk.
+pub fn is_arena_dirty(data_folder: &str) -> bool {
+    Path::new(&format!("{data_folder}/{DIRTY_MARKER_FILE_NAME}")).exists()
 }
 
 /// Writes a snapshot to `data_folder/game_area.snapshot`, replacing any previous file.
@@ -464,55 +498,139 @@ impl MapSnapshot {
             restored_block_entities,
         })
     }
+
+    /// Restores only the tracked `dirty_blocks` and all saved block entities from this snapshot.
+    pub async fn restore_dirty(
+        &self,
+        world: &World,
+        dirty_blocks: &BTreeSet<Vec3<i32>>,
+    ) -> Result<RestoreReport, String> {
+        if self.blocks.len() != self.layout.volume() {
+            return Err("Snapshot is corrupted: unexpected block count".into());
+        }
+
+        let mut changed_blocks = 0;
+        let mut restored_block_entities = 0;
+
+        for &pos in dirty_blocks {
+            let Some(original) = self.block_state_at(pos) else {
+                continue;
+            };
+
+            let api_pos = ApiBlockPos {
+                x: pos.x,
+                y: pos.y,
+                z: pos.z,
+            };
+            let current = world.get_block_state_id(api_pos);
+
+            if current != original {
+                world.remove_block_entity(api_pos);
+                world
+                    .set_block_state(api_pos, original, BlockFlags::NOTIFY_LISTENERS)
+                    .await;
+                changed_blocks += 1;
+            }
+        }
+
+        for (&pos, nbt) in &self.block_entities {
+            let api_pos = ApiBlockPos {
+                x: pos.x,
+                y: pos.y,
+                z: pos.z,
+            };
+
+            if let Some(original) = self.block_state_at(pos) {
+                let current = world.get_block_state_id(api_pos);
+
+                if current != original {
+                    world.remove_block_entity(api_pos);
+                    world
+                        .set_block_state(api_pos, original, BlockFlags::NOTIFY_LISTENERS)
+                        .await;
+                    changed_blocks += 1;
+                }
+            }
+
+            match world.set_block_entity_nbt(api_pos, nbt) {
+                Ok(()) => restored_block_entities += 1,
+                Err(err) => warn!(
+                    "Failed to restore block entity at ({}, {}, {}): {err}",
+                    pos.x, pos.y, pos.z
+                ),
+            }
+        }
+
+        Ok(RestoreReport {
+            changed_blocks,
+            restored_block_entities,
+        })
+    }
 }
 
-/// Loads the persisted snapshot for a new match, restoring the world from it.
+/// Loads or reuses the persisted snapshot for a new match.
 ///
-/// If no snapshot file exists yet, the current state of `game_area` is captured and
-/// written to the plugin data folder so future matches can restore it.
+/// A full world restore is only executed when the dirty marker on disk indicates that a
+/// previous match did not finish restoring cleanly (for example after a crash or shutdown).
+/// If no snapshot file exists yet, the current state of `game_area` is captured and saved.
 pub async fn prepare_match_snapshot(
     data_folder: &str,
     server: &Server,
     world: &World,
     game_area: Cuboid,
-) -> Result<MapSnapshot, String> {
-    match load_snapshot_file(data_folder)? {
-        Some(snapshot) => {
-            if snapshot.area() != game_area {
-                return Err(format!(
-                    "saved snapshot area {}..{} does not match configured game.area {}..{}; run /towers save first",
-                    snapshot.area().min,
-                    snapshot.area().max,
-                    game_area.min,
-                    game_area.max
-                ));
+    cached_snapshot: Option<Arc<MapSnapshot>>,
+) -> Result<Arc<MapSnapshot>, String> {
+    let snapshot = match cached_snapshot.filter(|snapshot| snapshot.area() == game_area) {
+        Some(snapshot) => snapshot,
+        None => match load_snapshot_file(data_folder)? {
+            Some(snapshot) => {
+                if snapshot.area() != game_area {
+                    return Err(format!(
+                        "saved snapshot area {}..{} does not match configured game.area {}..{}; run /towers save first",
+                        snapshot.area().min,
+                        snapshot.area().max,
+                        game_area.min,
+                        game_area.max
+                    ));
+                }
+
+                info!(
+                    "Loaded saved game.area snapshot: {} blocks, {} block entities",
+                    snapshot.block_count(),
+                    snapshot.block_entity_count()
+                );
+
+                Arc::new(snapshot)
             }
 
-            info!(
-                "Loaded saved game.area snapshot: {} blocks, {} block entities",
-                snapshot.block_count(),
-                snapshot.block_entity_count()
-            );
+            None => {
+                let snapshot = MapSnapshot::capture(world, game_area)?;
 
-            restore_snapshot(&snapshot, server).await?;
+                save_snapshot_file(data_folder, &snapshot)?;
+                if let Err(err) = clear_arena_dirty(data_folder) {
+                    warn!("{err}");
+                }
 
-            Ok(snapshot)
-        }
+                info!(
+                    "Created saved game.area snapshot: {} blocks, {} block entities",
+                    snapshot.block_count(),
+                    snapshot.block_entity_count()
+                );
 
-        None => {
-            let snapshot = MapSnapshot::capture(world, game_area)?;
+                return Ok(Arc::new(snapshot));
+            }
+        },
+    };
 
-            save_snapshot_file(data_folder, &snapshot)?;
-
-            info!(
-                "Created saved game.area snapshot: {} blocks, {} block entities",
-                snapshot.block_count(),
-                snapshot.block_entity_count()
-            );
-
-            Ok(snapshot)
+    if is_arena_dirty(data_folder) {
+        info!("Previous match did not finish restoring cleanly; running full game.area restore");
+        restore_snapshot(&snapshot, server).await?;
+        if let Err(err) = clear_arena_dirty(data_folder) {
+            warn!("{err}");
         }
     }
+
+    Ok(snapshot)
 }
 
 /// Resolves a world by name, falling back to the world of the first online player.
@@ -556,18 +674,7 @@ pub async fn restore_chests(world: &World, chests: &[SavedChest]) -> usize {
     restored
 }
 
-/// Restores a saved snapshot into its world and removes non-player entities.
-pub async fn restore_snapshot(snapshot: &MapSnapshot, server: &Server) -> Result<(), String> {
-    let world = resolve_world(server, snapshot.world_name())
-        .ok_or_else(|| format!("world '{}' is not available", snapshot.world_name()))?;
-
-    let report = snapshot.restore(&world).await?;
-
-    info!(
-        "Restored game.area from snapshot: {} changed blocks, {} block entities restored",
-        report.changed_blocks, report.restored_block_entities
-    );
-
+fn remove_non_player_entities(world: &World, server: &Server, world_name: &str) {
     let player_ids: BTreeSet<u32> = server
         .get_all_players()
         .into_iter()
@@ -583,9 +690,47 @@ pub async fn restore_snapshot(snapshot: &MapSnapshot, server: &Server) -> Result
     }
 
     info!(
-        "Removed {removed_entities} non-player entities from world '{}' while restoring game.area",
-        snapshot.world_name()
+        "Removed {removed_entities} non-player entities from world '{world_name}' while restoring game.area"
     );
+}
+
+/// Restores a saved snapshot into its world and removes non-player entities.
+pub async fn restore_snapshot(snapshot: &MapSnapshot, server: &Server) -> Result<(), String> {
+    let world = resolve_world(server, snapshot.world_name())
+        .ok_or_else(|| format!("world '{}' is not available", snapshot.world_name()))?;
+
+    let report = snapshot.restore(&world).await?;
+
+    info!(
+        "Restored game.area from snapshot: {} changed blocks, {} block entities restored",
+        report.changed_blocks, report.restored_block_entities
+    );
+
+    remove_non_player_entities(&world, server, snapshot.world_name());
+
+    Ok(())
+}
+
+/// Restores only tracked dirty blocks and original block entities, then removes non-player
+/// entities.
+pub async fn restore_dirty_snapshot(
+    snapshot: &MapSnapshot,
+    dirty_blocks: &BTreeSet<Vec3<i32>>,
+    server: &Server,
+) -> Result<(), String> {
+    let world = resolve_world(server, snapshot.world_name())
+        .ok_or_else(|| format!("world '{}' is not available", snapshot.world_name()))?;
+
+    let report = snapshot.restore_dirty(&world, dirty_blocks).await?;
+
+    info!(
+        "Restored game.area incrementally: {} tracked blocks, {} changed blocks, {} block entities restored",
+        dirty_blocks.len(),
+        report.changed_blocks,
+        report.restored_block_entities
+    );
+
+    remove_non_player_entities(&world, server, snapshot.world_name());
 
     Ok(())
 }
@@ -714,5 +859,30 @@ mod tests {
         assert!(is_chest_block_name("trapped_chest"));
         assert!(!is_chest_block_name("minecraft:ender_chest"));
         assert!(!is_chest_block_name("minecraft:barrel"));
+    }
+
+    #[test]
+    fn dirty_marker_tracks_unclean_arena_state() {
+        let data_folder = std::env::temp_dir().join(format!(
+            "thetowers-dirty-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&data_folder).expect("create temp dir");
+        let data_folder = data_folder.to_string_lossy().into_owned();
+
+        assert!(!is_arena_dirty(&data_folder));
+        clear_arena_dirty(&data_folder).expect("clearing absent marker should succeed");
+
+        mark_arena_dirty(&data_folder).expect("mark dirty");
+        assert!(is_arena_dirty(&data_folder));
+
+        clear_arena_dirty(&data_folder).expect("clear dirty");
+        assert!(!is_arena_dirty(&data_folder));
+
+        std::fs::remove_dir_all(&data_folder).expect("clean temp dir");
     }
 }

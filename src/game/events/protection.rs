@@ -10,8 +10,9 @@ use pumpkin_plugin_api::{
         BlockFadeEvent, BlockFertilizeEvent, BlockFormEvent, BlockFromToEvent, BlockGrowEvent,
         BlockIgniteEvent, BlockMultiPlaceEvent, BlockPhysicsEvent, BlockPistonExtendEvent,
         BlockPistonRetractEvent, BlockPlaceEvent, BlockRedstoneEvent, BlockSpreadEvent,
-        EntityExplodeEvent, EventHandler, EventRef, PlayerBucketEmptyEvent, PlayerBucketFillEvent,
-        PlayerInteractEvent, SignChangeEvent, SpongeAbsorbEvent, TntPrimeEvent,
+        EntityBlockFormEvent, EntityExplodeEvent, EventHandler, EventRef, FluidLevelChangeEvent,
+        LeavesDecayEvent, PlayerBucketEmptyEvent, PlayerBucketFillEvent, PlayerInteractEvent,
+        SignChangeEvent, SpongeAbsorbEvent, TntPrimeEvent,
     },
 };
 
@@ -40,6 +41,18 @@ fn api_block_pos(pos: pumpkin_plugin_api::common::BlockPos) -> Vec3<i32> {
     Vec3::<i32>::new(pos.x, pos.y, pos.z)
 }
 
+fn pos_with_neighbors(pos: Vec3<i32>) -> [Vec3<i32>; 7] {
+    [
+        pos,
+        Vec3::new(pos.x + 1, pos.y, pos.z),
+        Vec3::new(pos.x - 1, pos.y, pos.z),
+        Vec3::new(pos.x, pos.y + 1, pos.z),
+        Vec3::new(pos.x, pos.y - 1, pos.z),
+        Vec3::new(pos.x, pos.y, pos.z + 1),
+        Vec3::new(pos.x, pos.y, pos.z - 1),
+    ]
+}
+
 macro_rules! protect_block_pos_event {
     ($($event:ty),* $(,)?) => {
         $(
@@ -53,6 +66,32 @@ macro_rules! protect_block_pos_event {
 
                     if is_protected(&self.state, pos) {
                         let _ = event.update(|event| event.cancelled = true);
+                    } else if !data.cancelled {
+                        self.state.matches.record_dirty_block(pos);
+                    }
+                }
+            }
+        )*
+    };
+}
+
+macro_rules! protect_block_pos_with_neighbors_event {
+    ($($event:ty),* $(,)?) => {
+        $(
+            impl EventHandler<$event> for BlockProtectionHandler {
+                async fn handle(&self, _server: Server, event: EventRef<'_, $event>) {
+                    let Ok(data) = event.get() else {
+                        return;
+                    };
+
+                    let pos = api_block_pos(data.block_pos);
+
+                    if is_protected(&self.state, pos) {
+                        let _ = event.update(|event| event.cancelled = true);
+                    } else if !data.cancelled {
+                        self.state
+                            .matches
+                            .record_dirty_blocks(pos_with_neighbors(pos));
                     }
                 }
             }
@@ -64,7 +103,6 @@ protect_block_pos_event!(
     BlockBreakEvent,
     BlockBrushEvent,
     BlockBurnEvent,
-    BlockDamageEvent,
     BlockDestroyEvent,
     BlockDispenseArmorEvent,
     BlockDispenseEvent,
@@ -75,12 +113,27 @@ protect_block_pos_event!(
     BlockIgniteEvent,
     BlockPlaceEvent,
     BlockRedstoneEvent,
-    PlayerBucketEmptyEvent,
-    PlayerBucketFillEvent,
+    EntityBlockFormEvent,
+    FluidLevelChangeEvent,
+    LeavesDecayEvent,
     SignChangeEvent,
     SpongeAbsorbEvent,
     TntPrimeEvent,
 );
+
+protect_block_pos_with_neighbors_event!(PlayerBucketEmptyEvent, PlayerBucketFillEvent);
+
+impl EventHandler<BlockDamageEvent> for BlockProtectionHandler {
+    async fn handle(&self, _server: Server, event: EventRef<'_, BlockDamageEvent>) {
+        let Ok(data) = event.get() else {
+            return;
+        };
+
+        if is_protected(&self.state, api_block_pos(data.block_pos)) {
+            let _ = event.update(|event| event.cancelled = true);
+        }
+    }
+}
 
 impl EventHandler<PlayerInteractEvent> for BlockProtectionHandler {
     async fn handle(&self, _server: Server, event: EventRef<'_, PlayerInteractEvent>) {
@@ -92,8 +145,12 @@ impl EventHandler<PlayerInteractEvent> for BlockProtectionHandler {
             return;
         };
 
-        if is_protected(&self.state, api_block_pos(clicked)) {
+        let pos = api_block_pos(clicked);
+
+        if is_protected(&self.state, pos) {
             let _ = event.update(|event| event.cancelled = true);
+        } else if !data.cancelled {
+            self.state.matches.record_dirty_block(pos);
         }
     }
 }
@@ -109,6 +166,8 @@ impl EventHandler<BlockFromToEvent> for BlockProtectionHandler {
 
         if is_protected(&self.state, from) || is_protected(&self.state, to) {
             let _ = event.update(|event| event.cancelled = true);
+        } else if !data.cancelled {
+            self.state.matches.record_dirty_blocks([from, to]);
         }
     }
 }
@@ -124,6 +183,8 @@ impl EventHandler<BlockPhysicsEvent> for BlockProtectionHandler {
 
         if is_protected(&self.state, pos) || is_protected(&self.state, changed) {
             let _ = event.update(|event| event.cancelled = true);
+        } else if !data.cancelled {
+            self.state.matches.record_dirty_blocks([pos, changed]);
         }
     }
 }
@@ -143,6 +204,10 @@ impl EventHandler<BlockExplodeEvent> for BlockProtectionHandler {
 
         if affects_protected {
             let _ = event.update(|event| event.cancelled = true);
+        } else if !data.cancelled {
+            self.state.matches.record_dirty_blocks(
+                std::iter::once(origin).chain(data.affected_blocks.into_iter().map(api_block_pos)),
+            );
         }
     }
 }
@@ -160,6 +225,10 @@ impl EventHandler<EntityExplodeEvent> for BlockProtectionHandler {
 
         if affects_protected {
             let _ = event.update(|event| event.cancelled = true);
+        } else if !data.cancelled {
+            self.state
+                .matches
+                .record_dirty_blocks(data.affected_blocks.into_iter().map(api_block_pos));
         }
     }
 }
@@ -179,6 +248,12 @@ impl EventHandler<BlockPistonExtendEvent> for BlockProtectionHandler {
 
         if affects_protected {
             let _ = event.update(|event| event.cancelled = true);
+        } else if !data.cancelled {
+            self.state.matches.record_dirty_blocks(
+                std::iter::once(piston)
+                    .chain(data.blocks.into_iter().map(api_block_pos))
+                    .flat_map(pos_with_neighbors),
+            );
         }
     }
 }
@@ -198,6 +273,12 @@ impl EventHandler<BlockPistonRetractEvent> for BlockProtectionHandler {
 
         if affects_protected {
             let _ = event.update(|event| event.cancelled = true);
+        } else if !data.cancelled {
+            self.state.matches.record_dirty_blocks(
+                std::iter::once(piston)
+                    .chain(data.blocks.into_iter().map(api_block_pos))
+                    .flat_map(pos_with_neighbors),
+            );
         }
     }
 }
@@ -213,6 +294,8 @@ impl EventHandler<BlockSpreadEvent> for BlockProtectionHandler {
 
         if is_protected(&self.state, source) || is_protected(&self.state, target) {
             let _ = event.update(|event| event.cancelled = true);
+        } else if !data.cancelled {
+            self.state.matches.record_dirty_blocks([source, target]);
         }
     }
 }
@@ -232,6 +315,14 @@ impl EventHandler<BlockFertilizeEvent> for BlockProtectionHandler {
 
         if affects_protected {
             let _ = event.update(|event| event.cancelled = true);
+        } else if !data.cancelled {
+            self.state.matches.record_dirty_blocks(
+                std::iter::once(origin).chain(
+                    data.changed_blocks
+                        .into_iter()
+                        .map(|(pos, _)| api_block_pos(pos)),
+                ),
+            );
         }
     }
 }
@@ -249,6 +340,12 @@ impl EventHandler<BlockMultiPlaceEvent> for BlockProtectionHandler {
 
         if affects_protected {
             let _ = event.update(|event| event.cancelled = true);
+        } else if !data.cancelled {
+            self.state.matches.record_dirty_blocks(
+                data.placed_blocks
+                    .into_iter()
+                    .map(|(pos, _)| api_block_pos(pos)),
+            );
         }
     }
 }
@@ -290,7 +387,10 @@ pub(super) fn register(context: &Context, state: &Arc<PluginState>) {
         BlockPlaceEvent,
         BlockRedstoneEvent,
         BlockSpreadEvent,
+        EntityBlockFormEvent,
         EntityExplodeEvent,
+        FluidLevelChangeEvent,
+        LeavesDecayEvent,
         PlayerBucketEmptyEvent,
         PlayerBucketFillEvent,
         PlayerInteractEvent,

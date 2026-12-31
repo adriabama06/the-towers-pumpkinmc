@@ -38,12 +38,12 @@ fn active_manager(config: &Config) -> MatchManager {
     let manager = MatchManager::new();
     assert_eq!(
         manager.begin_join("alice", Team::Blue),
-        Ok(JoinStart::Prepare)
+        Ok(JoinStart::Prepare(None))
     );
     manager.finish_preparation(
         "alice",
         Team::Blue,
-        MapSnapshot::synthetic(config.game.area),
+        std::sync::Arc::new(MapSnapshot::synthetic(config.game.area)),
         Vec::new(),
     );
     manager
@@ -345,13 +345,20 @@ fn reaching_win_points_enters_restoring_and_blocks_joins_until_restored() {
         MoveEffect::Allow
     );
 
+    let dirty_inside = Vec3::new(0, 64, 0);
+    let dirty_outside = Vec3::new(500, 64, 0);
+    manager.record_dirty_blocks([dirty_inside, dirty_outside]);
+
     let effect = manager.process_move(&config, "alice", outside_cage, inside_cage);
+    let expected_snapshot = std::sync::Arc::new(MapSnapshot::synthetic(config.game.area));
+    let expected_dirty = std::collections::BTreeSet::from([dirty_inside]);
     assert_eq!(
         effect,
         MoveEffect::Win {
             winner: Team::Blue,
             final_scores: Scores { blue: 2, red: 0 },
-            snapshot: MapSnapshot::synthetic(config.game.area),
+            snapshot: std::sync::Arc::clone(&expected_snapshot),
+            dirty_blocks: expected_dirty,
         }
     );
 
@@ -365,12 +372,13 @@ fn reaching_win_points_enters_restoring_and_blocks_joins_until_restored() {
     );
     assert_eq!(manager.begin_reset_without_players(), None);
 
-    manager.finish_restore();
+    manager.finish_restore(Some(std::sync::Arc::clone(&expected_snapshot)));
 
-    // Once restoration finishes, a new match can be prepared from `Idle`.
+    // Once restoration finishes, a new match can be prepared from `Idle` and reuses
+    // the cached snapshot without re-reading it from disk.
     assert_eq!(
         manager.begin_join("carol", Team::Red),
-        Ok(JoinStart::Prepare)
+        Ok(JoinStart::Prepare(Some(expected_snapshot)))
     );
 }
 
@@ -382,7 +390,7 @@ fn first_join_prepares_match_and_failed_preparation_rolls_back() {
     assert_eq!(manager.scores(), Scores::default());
     assert_eq!(
         manager.begin_join("alice", Team::Blue),
-        Ok(JoinStart::Prepare)
+        Ok(JoinStart::Prepare(None))
     );
 
     // While preparing, a second join sees the arena as busy.
@@ -396,12 +404,12 @@ fn first_join_prepares_match_and_failed_preparation_rolls_back() {
     // Failed preparation leaves no half-initialized match behind.
     assert_eq!(
         manager.begin_join("alice", Team::Blue),
-        Ok(JoinStart::Prepare)
+        Ok(JoinStart::Prepare(None))
     );
     manager.finish_preparation(
         "alice",
         Team::Blue,
-        MapSnapshot::synthetic(config.game.area),
+        std::sync::Arc::new(MapSnapshot::synthetic(config.game.area)),
         Vec::new(),
     );
 
@@ -550,26 +558,36 @@ fn empty_teams_trigger_match_reset_only_while_a_match_is_active() {
 
     assert_eq!(
         manager.begin_join("alice", Team::Blue),
-        Ok(JoinStart::Prepare)
+        Ok(JoinStart::Prepare(None))
     );
+    let snapshot = std::sync::Arc::new(MapSnapshot::synthetic(config.game.area));
     manager.finish_preparation(
         "alice",
         Team::Blue,
-        MapSnapshot::synthetic(config.game.area),
+        std::sync::Arc::clone(&snapshot),
         Vec::new(),
     );
     assert_eq!(manager.begin_join("bob", Team::Red), Ok(JoinStart::Active));
+
+    manager.record_dirty_block(Vec3::new(1, 65, 2));
 
     manager.remove_player("alice");
     assert!(manager.begin_reset_without_players().is_none());
 
     manager.remove_player("bob");
-    assert!(manager.begin_reset_without_players().is_some());
+    let (reset_snapshot, dirty_blocks) = manager
+        .begin_reset_without_players()
+        .expect("empty active match should start restore");
+    assert_eq!(reset_snapshot, snapshot);
+    assert_eq!(
+        dirty_blocks,
+        std::collections::BTreeSet::from([Vec3::new(1, 65, 2)])
+    );
 
     // Already restoring: a second reset must not start concurrently.
     assert!(manager.begin_reset_without_players().is_none());
 
-    manager.finish_restore();
+    manager.finish_restore(Some(reset_snapshot));
     assert!(manager.begin_reset_without_players().is_none());
 }
 

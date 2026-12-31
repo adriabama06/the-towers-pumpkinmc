@@ -1,9 +1,12 @@
 //! Match lifecycle owner: coordinates teams, scores, map phases and match resets.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
 
 use pumpkin_plugin_api::{ItemStack, ItemStackExt, Player, Server, scheduler, world::World};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::{
     config::{Config, EventsConfig},
@@ -20,8 +23,9 @@ use super::{
     },
     scoreboard::refresh_all_scoreboards,
     snapshot::{
-        MapSnapshot, SavedChest, SavedSnapshot, prepare_match_snapshot, resolve_world,
-        restore_chests, restore_snapshot, save_snapshot_file,
+        MapSnapshot, SavedChest, SavedSnapshot, clear_arena_dirty, mark_arena_dirty,
+        prepare_match_snapshot, resolve_world, restore_chests, restore_dirty_snapshot,
+        save_snapshot_file,
     },
     state::{DueMatchEvents, MatchState},
     team::{Scores, Team},
@@ -78,15 +82,17 @@ pub(super) enum MoveEffect {
     Win {
         winner: Team,
         final_scores: Scores,
-        snapshot: MapSnapshot,
+        snapshot: Arc<MapSnapshot>,
+        dirty_blocks: BTreeSet<Vec3<i32>>,
     },
 }
 
 /// Result of reserving a team-join transition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum JoinStart {
-    /// Caller must prepare the map and then call `finish_preparation` or `fail_preparation`.
-    Prepare,
+    /// Caller must prepare the map (optionally reusing a cached snapshot) and then call
+    /// `finish_preparation` or `fail_preparation`.
+    Prepare(Option<Arc<MapSnapshot>>),
     /// Player was added to an already active match.
     Active,
     AlreadyOnTeam(Team),
@@ -94,12 +100,14 @@ pub(super) enum JoinStart {
 
 enum MatchPhase {
     /// No match in progress; teams and scores are clear.
-    Idle,
+    Idle {
+        cached_snapshot: Option<Arc<MapSnapshot>>,
+    },
     /// The first join reserved the arena and is loading/creating the map snapshot.
     Preparing,
     Active {
         state: MatchState,
-        snapshot: MapSnapshot,
+        snapshot: Arc<MapSnapshot>,
         original_chests: Arc<Vec<SavedChest>>,
     },
     /// Match ended (win or empty teams); blocks are being restored before returning to `Idle`.
@@ -128,7 +136,9 @@ impl Default for MatchManager {
 impl MatchManager {
     pub fn new() -> Self {
         Self {
-            phase: Mutex::new(MatchPhase::Idle),
+            phase: Mutex::new(MatchPhase::Idle {
+                cached_snapshot: None,
+            }),
             event_task: Mutex::new(None),
             restore_task: Mutex::new(None),
         }
@@ -156,9 +166,10 @@ impl MatchManager {
         let mut phase = self.phase.lock().expect("match phase lock poisoned");
 
         match &mut *phase {
-            MatchPhase::Idle => {
+            MatchPhase::Idle { cached_snapshot } => {
+                let cached = cached_snapshot.take();
                 *phase = MatchPhase::Preparing;
-                Ok(JoinStart::Prepare)
+                Ok(JoinStart::Prepare(cached))
             }
 
             MatchPhase::Preparing | MatchPhase::Restoring => Err(JoinError::RestoringMap),
@@ -180,7 +191,7 @@ impl MatchManager {
         &self,
         player_name: &str,
         team: Team,
-        snapshot: MapSnapshot,
+        snapshot: Arc<MapSnapshot>,
         original_chests: Vec<SavedChest>,
     ) {
         let mut phase = self.phase.lock().expect("match phase lock poisoned");
@@ -200,7 +211,40 @@ impl MatchManager {
         let mut phase = self.phase.lock().expect("match phase lock poisoned");
 
         if matches!(*phase, MatchPhase::Preparing) {
-            *phase = MatchPhase::Idle;
+            *phase = MatchPhase::Idle {
+                cached_snapshot: None,
+            };
+        }
+    }
+
+    /// Marks `pos` as modified during an active match if it falls inside the snapshot area.
+    pub(super) fn record_dirty_block(&self, pos: Vec3<i32>) {
+        let mut phase = self.phase.lock().expect("match phase lock poisoned");
+
+        if let MatchPhase::Active {
+            state, snapshot, ..
+        } = &mut *phase
+        {
+            if snapshot.area().contains_block(pos) {
+                state.record_dirty_block(pos);
+            }
+        }
+    }
+
+    /// Marks all `positions` inside the snapshot area as modified during an active match.
+    pub(super) fn record_dirty_blocks(&self, positions: impl IntoIterator<Item = Vec3<i32>>) {
+        let mut phase = self.phase.lock().expect("match phase lock poisoned");
+
+        if let MatchPhase::Active {
+            state, snapshot, ..
+        } = &mut *phase
+        {
+            let area = snapshot.area();
+            for pos in positions {
+                if area.contains_block(pos) {
+                    state.record_dirty_block(pos);
+                }
+            }
         }
     }
 
@@ -273,14 +317,21 @@ impl MatchManager {
                     // Move to `Restoring` before releasing the lock so joins and resets
                     // cannot start another match while the arena is being restored.
                     let previous = std::mem::replace(&mut *phase, MatchPhase::Restoring);
-                    let MatchPhase::Active { snapshot, .. } = previous else {
+                    let MatchPhase::Active {
+                        mut state,
+                        snapshot,
+                        ..
+                    } = previous
+                    else {
                         unreachable!("phase was Active");
                     };
+                    let dirty_blocks = state.take_dirty_blocks();
 
                     MoveEffect::Win {
                         winner: team,
                         final_scores: scores,
                         snapshot,
+                        dirty_blocks,
                     }
                 } else {
                     MoveEffect::Score {
@@ -293,7 +344,9 @@ impl MatchManager {
         }
     }
 
-    pub(super) fn begin_reset_without_players(&self) -> Option<MapSnapshot> {
+    pub(super) fn begin_reset_without_players(
+        &self,
+    ) -> Option<(Arc<MapSnapshot>, BTreeSet<Vec3<i32>>)> {
         let mut phase = self.phase.lock().expect("match phase lock poisoned");
         let is_empty_active = matches!(
             &*phase,
@@ -305,16 +358,23 @@ impl MatchManager {
         }
 
         match std::mem::replace(&mut *phase, MatchPhase::Restoring) {
-            MatchPhase::Active { snapshot, .. } => Some(snapshot),
+            MatchPhase::Active {
+                mut state,
+                snapshot,
+                ..
+            } => {
+                let dirty_blocks = state.take_dirty_blocks();
+                Some((snapshot, dirty_blocks))
+            }
             _ => unreachable!("phase was Active"),
         }
     }
 
-    pub(super) fn finish_restore(&self) {
+    pub(super) fn finish_restore(&self, cached_snapshot: Option<Arc<MapSnapshot>>) {
         let mut phase = self.phase.lock().expect("match phase lock poisoned");
 
         if matches!(*phase, MatchPhase::Restoring) {
-            *phase = MatchPhase::Idle;
+            *phase = MatchPhase::Idle { cached_snapshot };
         }
     }
 
@@ -433,14 +493,29 @@ impl MatchManager {
 
         save_snapshot_file(&state.data_folder, &snapshot)?;
 
-        if let MatchPhase::Active {
-            snapshot: active_snapshot,
-            original_chests,
-            ..
-        } = &mut *phase
-        {
-            *original_chests = Arc::new(snapshot.saved_chests());
-            *active_snapshot = snapshot;
+        let snapshot = Arc::new(snapshot);
+
+        match &mut *phase {
+            MatchPhase::Idle { cached_snapshot } => {
+                *cached_snapshot = Some(snapshot);
+                if let Err(err) = clear_arena_dirty(&state.data_folder) {
+                    warn!("{err}");
+                }
+            }
+
+            MatchPhase::Active {
+                state: match_state,
+                snapshot: active_snapshot,
+                original_chests,
+            } => {
+                *original_chests = Arc::new(snapshot.saved_chests());
+                *active_snapshot = snapshot;
+                match_state.clear_dirty_blocks();
+            }
+
+            MatchPhase::Preparing | MatchPhase::Restoring => {
+                unreachable!("checked above")
+            }
         }
 
         Ok(report)
@@ -473,10 +548,22 @@ impl MatchManager {
 
             JoinStart::Active => {}
 
-            JoinStart::Prepare => {
+            JoinStart::Prepare(cached_snapshot) => {
                 let world = player.get_world();
-                match prepare_match_snapshot(&state.data_folder, server, &world, game_area).await {
+                match prepare_match_snapshot(
+                    &state.data_folder,
+                    server,
+                    &world,
+                    game_area,
+                    cached_snapshot,
+                )
+                .await
+                {
                     Ok(snapshot) => {
+                        if let Err(err) = mark_arena_dirty(&state.data_folder) {
+                            warn!("{err}");
+                        }
+
                         let original_chests = snapshot.saved_chests();
                         self.finish_preparation(&player_name, team, snapshot, original_chests);
                         self.start_event_task(Arc::clone(state));
@@ -508,7 +595,8 @@ impl MatchManager {
         server: &Server,
         winner: Team,
         final_scores: Scores,
-        snapshot: MapSnapshot,
+        snapshot: Arc<MapSnapshot>,
+        dirty_blocks: BTreeSet<Vec3<i32>>,
     ) {
         self.stop_event_task();
 
@@ -550,17 +638,24 @@ impl MatchManager {
 
         refresh_all_scoreboards(state, server);
 
-        // Defer the heavy map restoration to a later tick so the current PlayerMoveEvent
+        // Defer the map restoration to a later tick so the current PlayerMoveEvent
         // finishes and clients receive the teleport, kit, chat message and sound first.
         let state = Arc::clone(state);
         let task_id = scheduler::schedule_delayed_task(2, move |server| async move {
             state.matches.clear_restore_task();
 
-            if let Err(err) = restore_snapshot(&snapshot, &server).await {
-                error!("Failed to restore game.area from snapshot: {err}");
+            match restore_dirty_snapshot(&snapshot, &dirty_blocks, &server).await {
+                Ok(()) => {
+                    if let Err(err) = clear_arena_dirty(&state.data_folder) {
+                        warn!("{err}");
+                    }
+                }
+                Err(err) => {
+                    error!("Failed to restore game.area from snapshot: {err}");
+                }
             }
 
-            state.matches.finish_restore();
+            state.matches.finish_restore(Some(snapshot));
             refresh_all_scoreboards(&state, &server);
         });
 
@@ -569,7 +664,7 @@ impl MatchManager {
 
     /// Resets the match when no player remains on either team, restoring `game.area`.
     pub async fn reset_if_no_team_players(&self, state: &PluginState, server: &Server) {
-        let Some(snapshot) = self.begin_reset_without_players() else {
+        let Some((snapshot, dirty_blocks)) = self.begin_reset_without_players() else {
             return;
         };
 
@@ -577,11 +672,18 @@ impl MatchManager {
 
         info!("No players remain on either team; resetting the match");
 
-        if let Err(err) = restore_snapshot(&snapshot, server).await {
-            error!("Failed to restore game.area while resetting the match: {err}");
+        match restore_dirty_snapshot(&snapshot, &dirty_blocks, server).await {
+            Ok(()) => {
+                if let Err(err) = clear_arena_dirty(&state.data_folder) {
+                    warn!("{err}");
+                }
+            }
+            Err(err) => {
+                error!("Failed to restore game.area while resetting the match: {err}");
+            }
         }
 
-        self.finish_restore();
+        self.finish_restore(Some(snapshot));
         refresh_all_scoreboards(state, server);
     }
 }

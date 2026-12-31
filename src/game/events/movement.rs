@@ -127,10 +127,18 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
                 winner,
                 final_scores,
                 snapshot,
+                dirty_blocks,
             } => {
                 self.state
                     .matches
-                    .finish_game(&self.state, &server, winner, final_scores, snapshot)
+                    .finish_game(
+                        &self.state,
+                        &server,
+                        winner,
+                        final_scores,
+                        snapshot,
+                        dirty_blocks,
+                    )
                     .await;
             }
         }

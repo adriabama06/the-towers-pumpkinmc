@@ -1,7 +1,7 @@
 //! Per-match player assignments, scores and recent attacker credit (no map or lifecycle state).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
@@ -94,6 +94,7 @@ pub(super) struct MatchState {
     teams: BTreeMap<String, Team>,
     scores: Scores,
     last_attackers: BTreeMap<String, LastAttacker>,
+    dirty_blocks: BTreeSet<Vec3<i32>>,
     event_timers: MatchEventTimers,
 }
 
@@ -157,5 +158,20 @@ impl MatchState {
     /// Advances periodic match event timers by one second and returns any due events.
     pub fn tick_events(&mut self, config: &EventsConfig) -> DueMatchEvents {
         self.event_timers.tick(config)
+    }
+
+    /// Marks `pos` as modified during the active match so it will be restored on match end.
+    pub fn record_dirty_block(&mut self, pos: Vec3<i32>) {
+        self.dirty_blocks.insert(pos);
+    }
+
+    /// Clears all tracked dirty block positions (for example after `/towers save`).
+    pub fn clear_dirty_blocks(&mut self) {
+        self.dirty_blocks.clear();
+    }
+
+    /// Consumes and returns all block positions modified during the active match.
+    pub fn take_dirty_blocks(&mut self) -> BTreeSet<Vec3<i32>> {
+        std::mem::take(&mut self.dirty_blocks)
     }
 }
