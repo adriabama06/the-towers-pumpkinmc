@@ -61,12 +61,7 @@ impl CommandHandler for TowersVersionCommand {
         _server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
-        let texts = self
-            .state
-            .texts
-            .read()
-            .expect("texts lock poisoned")
-            .clone();
+        let texts = self.state.texts();
         let message = texts.format_message(
             &texts.messages.version,
             &[("version", env!("CARGO_PKG_VERSION"))],
@@ -89,13 +84,8 @@ impl CommandHandler for TowersConfigCommand {
         _server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
-        let config = self.state.config.read().expect("config lock poisoned");
-        let texts = self
-            .state
-            .texts
-            .read()
-            .expect("texts lock poisoned")
-            .clone();
+        let config = self.state.config();
+        let texts = self.state.texts();
 
         for line in config.summary().split(" | ") {
             sender.send_message(texts.prefixed_component(line));
@@ -116,12 +106,7 @@ impl CommandHandler for TowersSetCommand {
         server: Server,
         args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
-        let texts = self
-            .state
-            .texts
-            .read()
-            .expect("texts lock poisoned")
-            .clone();
+        let texts = self.state.texts();
 
         let key = match args.get_value("key") {
             Arg::Simple(value) => value,
@@ -172,7 +157,7 @@ impl CommandHandler for TowersSetCommand {
             Ok(new_config) => {
                 let summary = new_config.summary();
 
-                *self.state.config.write().expect("config lock poisoned") = new_config;
+                self.state.set_config(new_config);
 
                 crate::game::refresh_all_scoreboards(&self.state, &server);
 
@@ -211,12 +196,7 @@ impl CommandHandler for TowersSaveCommand {
         server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
-        let texts = self
-            .state
-            .texts
-            .read()
-            .expect("texts lock poisoned")
-            .clone();
+        let texts = self.state.texts();
 
         let world = match sender.as_player() {
             Some(player) => Some(player.get_world()),
@@ -273,12 +253,8 @@ impl CommandHandler for TowersReloadCommand {
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         let data_folder = &self.state.data_folder;
-        let previous_texts = self
-            .state
-            .texts
-            .read()
-            .expect("texts lock poisoned")
-            .clone();
+        let previous_texts = self.state.texts();
+
         let config_result = config::load(data_folder);
         let text_result = text::load(data_folder);
         let sounds_result = sounds::load(data_folder);
@@ -287,9 +263,9 @@ impl CommandHandler for TowersReloadCommand {
             (Ok(new_config), Ok(new_texts), Ok(new_sounds)) => {
                 let summary = new_config.summary();
 
-                *self.state.config.write().expect("config lock poisoned") = new_config;
-                *self.state.texts.write().expect("texts lock poisoned") = new_texts.clone();
-                *self.state.sounds.write().expect("sounds lock poisoned") = new_sounds;
+                self.state.set_config(new_config);
+                let new_texts = self.state.set_texts(new_texts);
+                self.state.set_sounds(new_sounds);
 
                 crate::game::refresh_all_scoreboards(&self.state, &server);
 

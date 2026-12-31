@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use pumpkin_plugin_api::{
-    Server,
+    Context, EventPriority, Server,
     events::{EventHandler, EventRef, PlayerJoinEvent, PlayerLeaveEvent},
 };
 
@@ -35,22 +35,11 @@ impl EventHandler<PlayerJoinEvent> for JoinHandler {
 
         self.state.matches.remove_player(&name);
 
-        let (wait_target, texts) = {
-            let config = self.state.config.read().expect("config lock poisoned");
-            let texts = self
-                .state
-                .texts
-                .read()
-                .expect("texts lock poisoned")
-                .clone();
-
-            (
-                config.game.enabled.then(|| wait_spawn_target(&config)),
-                texts,
-            )
-        };
+        let config = self.state.config();
+        let wait_target = config.game.enabled.then(|| wait_spawn_target(&config));
 
         if let Some(target) = wait_target {
+            let texts = self.state.texts();
             reset_player_at_spawn(&player, None, target, &texts).await;
         }
 
@@ -83,4 +72,17 @@ impl EventHandler<PlayerLeaveEvent> for LeaveHandler {
             .reset_if_no_team_players(&self.state, &server)
             .await;
     }
+}
+
+pub(super) fn register(context: &Context, state: &Arc<PluginState>) {
+    context.register_event_handler::<PlayerJoinEvent, _>(
+        JoinHandler::new(Arc::clone(state)),
+        EventPriority::Normal,
+        false,
+    );
+    context.register_event_handler::<PlayerLeaveEvent, _>(
+        LeaveHandler::new(Arc::clone(state)),
+        EventPriority::Normal,
+        false,
+    );
 }

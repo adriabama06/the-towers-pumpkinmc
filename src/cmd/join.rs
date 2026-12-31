@@ -38,12 +38,7 @@ impl CommandHandler for JoinCommand {
         server: Server,
         args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
-        let texts = self
-            .state
-            .texts
-            .read()
-            .expect("texts lock poisoned")
-            .clone();
+        let texts = self.state.texts();
 
         let team_name = match args.get_value("team") {
             Arg::Simple(value) => value,

@@ -11,7 +11,7 @@ mod sounds;
 mod state;
 mod text;
 
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
 
 use pumpkin_plugin_api::{
     Context, Plugin, PluginMetadata,
@@ -73,13 +73,12 @@ impl Plugin for TheTowersPlugin {
             sounds::SOUNDS_FILE_NAME
         );
 
-        let state = Arc::new(PluginState {
-            config: RwLock::new(loaded_config),
-            texts: RwLock::new(loaded_texts),
-            sounds: RwLock::new(loaded_sounds),
-            matches: game::MatchManager::new(),
+        let state = Arc::new(PluginState::new(
+            loaded_config,
+            loaded_texts,
+            loaded_sounds,
             data_folder,
-        });
+        ));
 
         let _ = self.state.set(Arc::clone(&state));
 

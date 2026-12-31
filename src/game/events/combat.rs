@@ -11,12 +11,15 @@ use pumpkin_plugin_api::{
     },
 };
 
-use crate::{geometry::Vec3, state::PluginState};
+use crate::state::PluginState;
 
-use super::super::{
-    lifecycle::broadcast_message,
-    player::{drop_death_items, keep_wait_player_full, respawn_player, respawn_target},
-    rules::{are_teammates, is_wait_area_position},
+use super::{
+    super::{
+        lifecycle::broadcast_message,
+        player::{drop_death_items, keep_wait_player_full, respawn_player, respawn_target},
+        rules::are_teammates,
+    },
+    in_wait_area, player_position,
 };
 
 /// Applies waiting-area protection and friendly-fire restrictions.
@@ -30,21 +33,11 @@ impl CombatHandler {
     }
 
     fn player_in_wait_area(&self, player: &Player) -> bool {
-        let config = self.state.config.read().expect("config lock poisoned");
-
-        is_wait_area_position(&config, player_position(player))
+        in_wait_area(&self.state, player)
     }
 
     fn same_team_players(&self, first: &Player, second: &Player) -> bool {
-        let enabled = self
-            .state
-            .config
-            .read()
-            .expect("config lock poisoned")
-            .game
-            .enabled;
-
-        if !enabled {
+        if !self.state.config().game.enabled {
             return false;
         }
 
@@ -53,12 +46,6 @@ impl CombatHandler {
             self.state.matches.team_of(&second.get_name()),
         )
     }
-}
-
-fn player_position(player: &Player) -> Vec3<f64> {
-    let (x, y, z) = player.get_position();
-
-    Vec3::new(x, y, z)
 }
 
 fn find_player_by_entity_id(server: &Server, entity_id: i32) -> Option<Player> {
@@ -122,13 +109,7 @@ impl EventHandler<EntityDamageByEntityEvent> for CombatHandler {
                 return;
             }
 
-            let enabled = self
-                .state
-                .config
-                .read()
-                .expect("config lock poisoned")
-                .game
-                .enabled;
+            let enabled = self.state.config().game.enabled;
             let target_name = target.get_name();
             let attacker_name = attacker.get_name();
 
@@ -151,19 +132,8 @@ impl EventHandler<PlayerDeathEvent> for CombatHandler {
             return;
         };
 
-        let texts = self
-            .state
-            .texts
-            .read()
-            .expect("texts lock poisoned")
-            .clone();
-        let kill_sound = self
-            .state
-            .sounds
-            .read()
-            .expect("sounds lock poisoned")
-            .kill
-            .clone();
+        let texts = self.state.texts();
+        let sounds = self.state.sounds();
         let victim_name = data.player.get_name();
         let killer_name = self.state.matches.take_last_attacker(&victim_name);
 
@@ -184,7 +154,7 @@ impl EventHandler<PlayerDeathEvent> for CombatHandler {
                         .into_iter()
                         .find(|player| player.get_name() == *killer_name)
                     {
-                        kill_sound.play(&killer);
+                        sounds.kill.play(&killer);
                     }
 
                     texts.format_message(
@@ -237,15 +207,11 @@ impl EventHandler<EntityExhaustionEvent> for CombatHandler {
 
 impl EventHandler<ServerTickEndEvent> for CombatHandler {
     async fn handle(&self, server: Server, _event: EventRef<'_, ServerTickEndEvent>) {
-        let wait_area = {
-            let config = self.state.config.read().expect("config lock poisoned");
-
-            if !config.game.enabled {
-                return;
-            }
-
-            config.wait.area
-        };
+        let config = self.state.config();
+        if !config.game.enabled {
+            return;
+        }
+        let wait_area = config.wait.area;
 
         for player in server.get_all_players() {
             if wait_area.contains(player_position(&player)) {

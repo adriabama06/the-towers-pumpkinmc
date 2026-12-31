@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use pumpkin_plugin_api::{
-    Server,
+    Context, EventPriority, Server,
     events::{EventHandler, EventRef, PlayerMoveEvent},
 };
 
@@ -42,29 +42,14 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
         let player = data.player;
         let name = player.get_name();
 
-        let (effect, texts, blocked_sound) = {
-            let config = self.state.config.read().expect("config lock poisoned");
+        let effect = {
+            let config = self.state.config();
 
             if !config.game.enabled {
                 return;
             }
 
-            let texts = self
-                .state
-                .texts
-                .read()
-                .expect("texts lock poisoned")
-                .clone();
-            let blocked_sound = self
-                .state
-                .sounds
-                .read()
-                .expect("sounds lock poisoned")
-                .blocked
-                .clone();
-            let effect = self.state.matches.process_move(&config, &name, from, to);
-
-            (effect, texts, blocked_sound)
+            self.state.matches.process_move(&config, &name, from, to)
         };
 
         if matches!(effect, MoveEffect::Allow) {
@@ -73,6 +58,9 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
 
         // Cancel the movement before running any async effect.
         let _ = event.update(|event| event.cancelled = true);
+
+        let texts = self.state.texts();
+        let sounds = self.state.sounds();
 
         match effect {
             MoveEffect::Allow => {}
@@ -91,7 +79,7 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
                 teleport_player(&player, target).await;
 
                 if let Some(MoveSound::Blocked) = sound {
-                    blocked_sound.play(&player);
+                    sounds.blocked.play(&player);
                 }
 
                 if let Some(message) = message {
@@ -143,4 +131,12 @@ impl EventHandler<PlayerMoveEvent> for MoveHandler {
             }
         }
     }
+}
+
+pub(super) fn register(context: &Context, state: &Arc<PluginState>) {
+    context.register_event_handler::<PlayerMoveEvent, _>(
+        MoveHandler::new(Arc::clone(state)),
+        EventPriority::Normal,
+        true,
+    );
 }

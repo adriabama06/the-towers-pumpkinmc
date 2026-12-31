@@ -205,7 +205,7 @@ pub fn respawn_target(
     state: &PluginState,
     player: &Player,
 ) -> Option<(Option<Team>, TeleportTarget)> {
-    let config = state.config.read().expect("config lock poisoned");
+    let config = state.config();
 
     if !config.game.enabled {
         return None;

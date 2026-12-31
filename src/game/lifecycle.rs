@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use pumpkin_plugin_api::{ItemStack, ItemStackExt, Player, Server, scheduler, world::World};
+use pumpkin_plugin_api::{Player, Server, scheduler, world::World};
 use tracing::{error, info, warn};
 
 use crate::{
@@ -21,13 +21,13 @@ use super::{
         MoveDecision, MoveMessage, MoveSound, TeleportTarget, evaluate_move, team_spawn_target,
         wait_spawn_target,
     },
+    scheduled::{MatchTasks, ScheduledMatchAction},
     scoreboard::refresh_all_scoreboards,
     snapshot::{
         MapSnapshot, SavedChest, SavedSnapshot, clear_arena_dirty, mark_arena_dirty,
-        prepare_match_snapshot, resolve_world, restore_chests, restore_dirty_snapshot,
-        save_snapshot_file,
+        prepare_match_snapshot, restore_dirty_snapshot, save_snapshot_file,
     },
-    state::{DueMatchEvents, MatchState},
+    state::MatchState,
     team::{Scores, Team},
 };
 
@@ -114,17 +114,10 @@ enum MatchPhase {
     Restoring,
 }
 
-struct ScheduledMatchAction {
-    world_name: String,
-    due: DueMatchEvents,
-    chests: Option<Arc<Vec<SavedChest>>>,
-}
-
 /// Single owner of the active match. Only this type transitions `MatchPhase`.
 pub struct MatchManager {
     phase: Mutex<MatchPhase>,
-    event_task: Mutex<Option<u32>>,
-    restore_task: Mutex<Option<u32>>,
+    tasks: MatchTasks,
 }
 
 impl Default for MatchManager {
@@ -139,8 +132,7 @@ impl MatchManager {
             phase: Mutex::new(MatchPhase::Idle {
                 cached_snapshot: None,
             }),
-            event_task: Mutex::new(None),
-            restore_task: Mutex::new(None),
+            tasks: MatchTasks::new(),
         }
     }
 
@@ -379,67 +371,31 @@ impl MatchManager {
     }
 
     fn start_event_task(&self, state: Arc<PluginState>) {
-        self.stop_event_task();
-
-        let task_id = scheduler::schedule_repeating_task(20, 20, move |server| {
-            let state = Arc::clone(&state);
-            async move {
-                run_scheduled_match_events(&state, &server).await;
-            }
-        });
-
-        let mut slot = self.event_task.lock().expect("event task lock poisoned");
-        *slot = Some(task_id);
+        self.tasks.start_event_task(state);
     }
 
     /// Cancels the active match's periodic event task, if one is running.
     pub fn stop_event_task(&self) {
-        let task_id = self
-            .event_task
-            .lock()
-            .expect("event task lock poisoned")
-            .take();
-
-        if let Some(task_id) = task_id {
-            scheduler::cancel_task(task_id);
-        }
+        self.tasks.stop_event_task();
     }
 
     fn set_restore_task(&self, task_id: u32) {
-        let previous = self
-            .restore_task
-            .lock()
-            .expect("restore task lock poisoned")
-            .replace(task_id);
-
-        if let Some(previous) = previous {
-            scheduler::cancel_task(previous);
-        }
+        self.tasks.set_restore_task(task_id);
     }
 
     fn clear_restore_task(&self) {
-        *self
-            .restore_task
-            .lock()
-            .expect("restore task lock poisoned") = None;
+        self.tasks.clear_restore_task();
     }
 
     /// Cancels any scheduled in-memory tasks owned by the match manager.
     pub fn stop_scheduled_tasks(&self) {
-        self.stop_event_task();
-
-        let task_id = self
-            .restore_task
-            .lock()
-            .expect("restore task lock poisoned")
-            .take();
-
-        if let Some(task_id) = task_id {
-            scheduler::cancel_task(task_id);
-        }
+        self.tasks.stop_all();
     }
 
-    fn tick_match_events(&self, events_config: &EventsConfig) -> Option<ScheduledMatchAction> {
+    pub(super) fn tick_match_events(
+        &self,
+        events_config: &EventsConfig,
+    ) -> Option<ScheduledMatchAction> {
         let mut phase = self.phase.lock().expect("match phase lock poisoned");
 
         let MatchPhase::Active {
@@ -474,10 +430,7 @@ impl MatchManager {
         state: &PluginState,
         world: &World,
     ) -> Result<SavedSnapshot, String> {
-        let area = {
-            let config = state.config.read().expect("config lock poisoned");
-            config.game.area
-        };
+        let area = state.config().game.area;
 
         let mut phase = self.phase.lock().expect("match phase lock poisoned");
 
@@ -530,7 +483,7 @@ impl MatchManager {
         team: Team,
     ) -> Result<JoinResult, JoinError> {
         let (game_area, target) = {
-            let config = state.config.read().expect("config lock poisoned");
+            let config = state.config();
 
             if !config.game.enabled {
                 return Err(JoinError::Disabled);
@@ -578,7 +531,7 @@ impl MatchManager {
             }
         }
 
-        let texts = state.texts.read().expect("texts lock poisoned").clone();
+        let texts = state.texts();
 
         reset_player_at_spawn(player, Some(team), target, &texts).await;
         refresh_all_scoreboards(state, server);
@@ -600,17 +553,10 @@ impl MatchManager {
     ) {
         self.stop_event_task();
 
-        let (wait_target, texts, match_end_sound) = {
-            let config = state.config.read().expect("config lock poisoned");
-            let texts = state.texts.read().expect("texts lock poisoned").clone();
-            let match_end_sound = state
-                .sounds
-                .read()
-                .expect("sounds lock poisoned")
-                .match_end
-                .clone();
-            (wait_spawn_target(&config), texts, match_end_sound)
-        };
+        let config = state.config();
+        let wait_target = wait_spawn_target(&config);
+        let texts = state.texts();
+        let sounds = state.sounds();
 
         let blue = final_scores.get(Team::Blue).to_string();
         let red = final_scores.get(Team::Red).to_string();
@@ -633,7 +579,7 @@ impl MatchManager {
 
         for player in &players {
             player.send_system_message(text::component(&winner_message), false);
-            match_end_sound.play(player);
+            sounds.match_end.play(player);
         }
 
         refresh_all_scoreboards(state, server);
@@ -719,46 +665,4 @@ pub(super) fn announce_score(
     );
 
     broadcast_message(server, &broadcast);
-}
-
-async fn run_scheduled_match_events(state: &PluginState, server: &Server) {
-    let (enabled, events_config) = {
-        let config = state.config.read().expect("config lock poisoned");
-        (config.game.enabled, config.events.clone())
-    };
-
-    if !enabled {
-        return;
-    }
-
-    let Some(action) = state.matches.tick_match_events(&events_config) else {
-        return;
-    };
-
-    let Some(world) = resolve_world(server, &action.world_name) else {
-        return;
-    };
-
-    if let Some((positions, amount)) = action.due.xp_orb {
-        for pos in positions {
-            world
-                .spawn_experience_orb((pos.x, pos.y, pos.z), amount)
-                .await;
-        }
-    }
-
-    if let Some((positions, amount)) = action.due.iron_ingot {
-        for pos in positions {
-            let stack = ItemStack::of("iron_ingot", amount);
-            let _ = world.drop_item((pos.x, pos.y, pos.z), stack).await;
-        }
-    }
-
-    if let Some(chests) = action.chests {
-        let restored = restore_chests(&world, &chests).await;
-        info!(
-            "Regenerated {restored} original map chests in world '{}'",
-            action.world_name
-        );
-    }
 }

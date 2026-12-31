@@ -4,33 +4,168 @@ use toml_edit::{Array, DocumentMut, Item, Table, Value};
 
 use crate::geometry::Vec3;
 
-/// Keys that can be changed from the `/towers set` command.
-pub const SETTABLE_KEYS: &[&str] = &[
-    "game.enabled",
-    "game.area",
-    "game.spawn_protection",
-    "win_points",
-    "wait.spawn",
-    "wait.area",
-    "teams.blue.spawn",
-    "teams.blue.cage",
-    "teams.red.spawn",
-    "teams.red.cage",
-    "events.xp_orb.interval_seconds",
-    "events.xp_orb.positions",
-    "events.xp_orb.amount",
-    "events.iron_ingot.interval_seconds",
-    "events.iron_ingot.positions",
-    "events.iron_ingot.amount",
-    "events.chest_refill.interval_seconds",
-];
+/// Configuration keys that can be changed from `/towers set`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigKey {
+    GameEnabled,
+    GameArea,
+    GameSpawnProtection,
+    WinPoints,
+    WaitSpawn,
+    WaitArea,
+    BlueSpawn,
+    BlueCage,
+    RedSpawn,
+    RedCage,
+    XpOrbIntervalSeconds,
+    XpOrbPositions,
+    XpOrbAmount,
+    IronIngotIntervalSeconds,
+    IronIngotPositions,
+    IronIngotAmount,
+    ChestRefillIntervalSeconds,
+}
+
+impl ConfigKey {
+    const ALL: &'static [Self] = &[
+        Self::GameEnabled,
+        Self::GameArea,
+        Self::GameSpawnProtection,
+        Self::WinPoints,
+        Self::WaitSpawn,
+        Self::WaitArea,
+        Self::BlueSpawn,
+        Self::BlueCage,
+        Self::RedSpawn,
+        Self::RedCage,
+        Self::XpOrbIntervalSeconds,
+        Self::XpOrbPositions,
+        Self::XpOrbAmount,
+        Self::IronIngotIntervalSeconds,
+        Self::IronIngotPositions,
+        Self::IronIngotAmount,
+        Self::ChestRefillIntervalSeconds,
+    ];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::GameEnabled => "game.enabled",
+            Self::GameArea => "game.area",
+            Self::GameSpawnProtection => "game.spawn_protection",
+            Self::WinPoints => "win_points",
+            Self::WaitSpawn => "wait.spawn",
+            Self::WaitArea => "wait.area",
+            Self::BlueSpawn => "teams.blue.spawn",
+            Self::BlueCage => "teams.blue.cage",
+            Self::RedSpawn => "teams.red.spawn",
+            Self::RedCage => "teams.red.cage",
+            Self::XpOrbIntervalSeconds => "events.xp_orb.interval_seconds",
+            Self::XpOrbPositions => "events.xp_orb.positions",
+            Self::XpOrbAmount => "events.xp_orb.amount",
+            Self::IronIngotIntervalSeconds => "events.iron_ingot.interval_seconds",
+            Self::IronIngotPositions => "events.iron_ingot.positions",
+            Self::IronIngotAmount => "events.iron_ingot.amount",
+            Self::ChestRefillIntervalSeconds => "events.chest_refill.interval_seconds",
+        }
+    }
+
+    const fn path(self) -> &'static [&'static str] {
+        match self {
+            Self::GameEnabled => &["game", "enabled"],
+            Self::GameArea => &["game", "area"],
+            Self::GameSpawnProtection => &["game", "spawn_protection"],
+            Self::WinPoints => &["win_points"],
+            Self::WaitSpawn => &["wait", "spawn"],
+            Self::WaitArea => &["wait", "area"],
+            Self::BlueSpawn => &["teams", "blue", "spawn"],
+            Self::BlueCage => &["teams", "blue", "cage"],
+            Self::RedSpawn => &["teams", "red", "spawn"],
+            Self::RedCage => &["teams", "red", "cage"],
+            Self::XpOrbIntervalSeconds => &["events", "xp_orb", "interval_seconds"],
+            Self::XpOrbPositions => &["events", "xp_orb", "positions"],
+            Self::XpOrbAmount => &["events", "xp_orb", "amount"],
+            Self::IronIngotIntervalSeconds => &["events", "iron_ingot", "interval_seconds"],
+            Self::IronIngotPositions => &["events", "iron_ingot", "positions"],
+            Self::IronIngotAmount => &["events", "iron_ingot", "amount"],
+            Self::ChestRefillIntervalSeconds => &["events", "chest_refill", "interval_seconds"],
+        }
+    }
+
+    const fn uses_integer_coordinates(self) -> bool {
+        matches!(
+            self,
+            Self::GameArea | Self::WaitArea | Self::BlueCage | Self::RedCage
+        )
+    }
+
+    fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        Self::ALL.iter().copied().find(|key| key.name() == trimmed)
+    }
+
+    fn valid_keys_list() -> String {
+        Self::ALL
+            .iter()
+            .map(|key| key.name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn apply(self, document: &mut DocumentMut, raw_value: &str) -> Result<(), String> {
+        let path = self.path();
+
+        match self {
+            Self::GameEnabled => {
+                let enabled = parse_enabled(raw_value)?;
+                set_path(document, path, Value::from(enabled))
+            }
+
+            Self::GameArea | Self::WaitArea | Self::BlueCage | Self::RedCage => {
+                update_cuboid(document, path, raw_value)
+            }
+
+            Self::GameSpawnProtection => {
+                let radius = parse_spawn_protection(raw_value)?;
+                set_path(document, path, Value::from(i64::from(radius)))
+            }
+
+            Self::WinPoints => {
+                let points = parse_win_points(raw_value)?;
+                set_path(document, path, Value::from(i64::from(points)))
+            }
+
+            Self::WaitSpawn | Self::BlueSpawn | Self::RedSpawn => {
+                let point = parse_point(raw_value)?;
+                set_path(document, path, Value::Array(point_array(point)))
+            }
+
+            Self::XpOrbIntervalSeconds
+            | Self::IronIngotIntervalSeconds
+            | Self::ChestRefillIntervalSeconds => {
+                let seconds = parse_interval_seconds(self.name(), raw_value)?;
+                set_or_insert_path(document, path, Value::from(seconds))
+            }
+
+            Self::XpOrbPositions | Self::IronIngotPositions => {
+                update_point_list(document, path, raw_value)
+            }
+
+            Self::XpOrbAmount => {
+                let amount = parse_xp_amount(raw_value)?;
+                set_or_insert_path(document, path, Value::from(i64::from(amount)))
+            }
+
+            Self::IronIngotAmount => {
+                let amount = parse_iron_amount(raw_value)?;
+                set_or_insert_path(document, path, Value::from(i64::from(amount)))
+            }
+        }
+    }
+}
 
 /// Returns whether a config key expects integer block coordinates.
 pub fn uses_integer_coordinates(key: &str) -> bool {
-    matches!(
-        key.trim(),
-        "game.area" | "wait.area" | "teams.blue.cage" | "teams.red.cage"
-    )
+    ConfigKey::parse(key).is_some_and(ConfigKey::uses_integer_coordinates)
 }
 
 /// Applies a `/towers set` change to the config text, preserving comments and formatting.
@@ -39,149 +174,15 @@ pub fn update_config_text(contents: &str, key: &str, raw_value: &str) -> Result<
         .parse()
         .map_err(|err| format!("Invalid config file: {err}"))?;
 
-    match key.trim() {
-        "game.enabled" => {
-            let enabled = parse_enabled(raw_value)?;
+    let Some(parsed_key) = ConfigKey::parse(key) else {
+        return Err(format!(
+            "Unknown config key '{}'. Valid keys: {}",
+            key.trim(),
+            ConfigKey::valid_keys_list()
+        ));
+    };
 
-            set_path(&mut document, &["game", "enabled"], Value::from(enabled))?;
-        }
-
-        "game.area" => {
-            update_cuboid(&mut document, &["game", "area"], raw_value)?;
-        }
-
-        "game.spawn_protection" => {
-            let radius = parse_spawn_protection(raw_value)?;
-
-            set_path(
-                &mut document,
-                &["game", "spawn_protection"],
-                Value::from(i64::from(radius)),
-            )?;
-        }
-
-        "win_points" => {
-            let points = parse_win_points(raw_value)?;
-
-            set_path(
-                &mut document,
-                &["win_points"],
-                Value::from(i64::from(points)),
-            )?;
-        }
-
-        "wait.spawn" => {
-            let point = parse_point(raw_value)?;
-
-            set_path(
-                &mut document,
-                &["wait", "spawn"],
-                Value::Array(point_array(point)),
-            )?;
-        }
-
-        "wait.area" => {
-            update_cuboid(&mut document, &["wait", "area"], raw_value)?;
-        }
-
-        "teams.blue.spawn" => {
-            let point = parse_point(raw_value)?;
-
-            set_path(
-                &mut document,
-                &["teams", "blue", "spawn"],
-                Value::Array(point_array(point)),
-            )?;
-        }
-
-        "teams.blue.cage" => {
-            update_cuboid(&mut document, &["teams", "blue", "cage"], raw_value)?;
-        }
-
-        "teams.red.spawn" => {
-            let point = parse_point(raw_value)?;
-
-            set_path(
-                &mut document,
-                &["teams", "red", "spawn"],
-                Value::Array(point_array(point)),
-            )?;
-        }
-
-        "teams.red.cage" => {
-            update_cuboid(&mut document, &["teams", "red", "cage"], raw_value)?;
-        }
-
-        "events.xp_orb.interval_seconds" => {
-            let seconds = parse_interval_seconds("events.xp_orb.interval_seconds", raw_value)?;
-
-            set_or_insert_path(
-                &mut document,
-                &["events", "xp_orb", "interval_seconds"],
-                Value::from(seconds),
-            )?;
-        }
-
-        "events.xp_orb.positions" => {
-            update_point_list(&mut document, &["events", "xp_orb", "positions"], raw_value)?;
-        }
-
-        "events.xp_orb.amount" => {
-            let amount = parse_xp_amount(raw_value)?;
-
-            set_or_insert_path(
-                &mut document,
-                &["events", "xp_orb", "amount"],
-                Value::from(i64::from(amount)),
-            )?;
-        }
-
-        "events.iron_ingot.interval_seconds" => {
-            let seconds = parse_interval_seconds("events.iron_ingot.interval_seconds", raw_value)?;
-
-            set_or_insert_path(
-                &mut document,
-                &["events", "iron_ingot", "interval_seconds"],
-                Value::from(seconds),
-            )?;
-        }
-
-        "events.iron_ingot.positions" => {
-            update_point_list(
-                &mut document,
-                &["events", "iron_ingot", "positions"],
-                raw_value,
-            )?;
-        }
-
-        "events.iron_ingot.amount" => {
-            let amount = parse_iron_amount(raw_value)?;
-
-            set_or_insert_path(
-                &mut document,
-                &["events", "iron_ingot", "amount"],
-                Value::from(i64::from(amount)),
-            )?;
-        }
-
-        "events.chest_refill.interval_seconds" => {
-            let seconds =
-                parse_interval_seconds("events.chest_refill.interval_seconds", raw_value)?;
-
-            set_or_insert_path(
-                &mut document,
-                &["events", "chest_refill", "interval_seconds"],
-                Value::from(seconds),
-            )?;
-        }
-
-        other => {
-            return Err(format!(
-                "Unknown config key '{other}'. Valid keys: {}",
-                SETTABLE_KEYS.join(", ")
-            ));
-        }
-    }
+    parsed_key.apply(&mut document, raw_value)?;
 
     Ok(document.to_string())
 }

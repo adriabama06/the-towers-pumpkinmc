@@ -32,7 +32,7 @@ impl BlockProtectionHandler {
 }
 
 fn is_protected(state: &PluginState, pos: Vec3<i32>) -> bool {
-    let config = state.config.read().expect("config lock poisoned");
+    let config = state.config();
 
     is_protected_position(&config, pos)
 }

@@ -107,8 +107,6 @@ pub struct Messages {
     pub left_map: String,
     pub player_killed: String,
     pub player_suicide: String,
-    #[allow(dead_code)]
-    pub scored_point: String,
     pub team_scored: String,
     pub winner: String,
     pub version: String,
@@ -159,9 +157,6 @@ impl Default for Messages {
             left_map: "&c{player} fell out of the map!".into(),
             player_killed: "&c{player} was killed by {killer}!".into(),
             player_suicide: "&c{player} committed suicide!".into(),
-            scored_point:
-                "&aYou scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
-                    .into(),
             team_scored:
                 "&6{player} scored a point for the {team} team! &7Score: &9Blue {blue} &7- &cRed {red}"
                     .into(),
@@ -217,22 +212,7 @@ pub fn parse(contents: &str) -> Result<Texts, String> {
 
 /// Reads `text.toml` from the plugin data folder, writing the default one if it is missing.
 pub fn load(data_folder: &str) -> Result<Texts, String> {
-    let path = format!("{data_folder}/{TEXT_FILE_NAME}");
-
-    match std::fs::read_to_string(&path) {
-        Ok(contents) => {
-            parse(&contents).map_err(|err| format!("Invalid text file '{path}': {err}"))
-        }
-
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::write(&path, DEFAULT_TEXT)
-                .map_err(|err| format!("Failed to create default text file '{path}': {err}"))?;
-
-            parse(DEFAULT_TEXT).map_err(|err| format!("Invalid built-in default text: {err}"))
-        }
-
-        Err(err) => Err(format!("Failed to read text file '{path}': {err}")),
-    }
+    crate::config::load_or_create_toml(data_folder, TEXT_FILE_NAME, "text", DEFAULT_TEXT, parse)
 }
 
 /// Converts `&` formatting codes to `§` codes accepted by the text parser.

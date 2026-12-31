@@ -142,13 +142,8 @@ pub(super) fn refresh_player_scoreboard(
 /// Refreshes the sidebar scoreboard for one player.
 pub fn refresh_scoreboard(state: &PluginState, player: &Player) {
     let name = player.get_name();
-    let enabled = state
-        .config
-        .read()
-        .expect("config lock poisoned")
-        .game
-        .enabled;
-    let texts = state.texts.read().expect("texts lock poisoned").clone();
+    let enabled = state.config().game.enabled;
+    let texts = state.texts();
     let team = state.matches.team_of(&name);
     let scores = state.matches.scores();
 
@@ -157,13 +152,8 @@ pub fn refresh_scoreboard(state: &PluginState, player: &Player) {
 
 /// Refreshes the sidebar scoreboard for every online player.
 pub fn refresh_all_scoreboards(state: &PluginState, server: &Server) {
-    let enabled = state
-        .config
-        .read()
-        .expect("config lock poisoned")
-        .game
-        .enabled;
-    let texts = state.texts.read().expect("texts lock poisoned").clone();
+    let enabled = state.config().game.enabled;
+    let texts = state.texts();
     let scores = state.matches.scores();
 
     for player in server.get_all_players() {

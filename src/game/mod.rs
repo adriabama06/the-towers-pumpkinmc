@@ -8,6 +8,7 @@ mod events;
 mod lifecycle;
 mod player;
 mod rules;
+mod scheduled;
 mod scoreboard;
 mod snapshot;
 mod state;

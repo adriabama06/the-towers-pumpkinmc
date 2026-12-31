@@ -169,22 +169,13 @@ pub fn parse(contents: &str) -> Result<Sounds, String> {
 
 /// Reads `sounds.toml` from the plugin data folder, writing the default one if it is missing.
 pub fn load(data_folder: &str) -> Result<Sounds, String> {
-    let path = format!("{data_folder}/{SOUNDS_FILE_NAME}");
-
-    match std::fs::read_to_string(&path) {
-        Ok(contents) => {
-            parse(&contents).map_err(|err| format!("Invalid sound file '{path}': {err}"))
-        }
-
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::write(&path, DEFAULT_SOUNDS)
-                .map_err(|err| format!("Failed to create default sound file '{path}': {err}"))?;
-
-            parse(DEFAULT_SOUNDS).map_err(|err| format!("Invalid built-in default sounds: {err}"))
-        }
-
-        Err(err) => Err(format!("Failed to read sound file '{path}': {err}")),
-    }
+    crate::config::load_or_create_toml(
+        data_folder,
+        SOUNDS_FILE_NAME,
+        "sound",
+        DEFAULT_SOUNDS,
+        parse,
+    )
 }
 
 #[cfg(test)]

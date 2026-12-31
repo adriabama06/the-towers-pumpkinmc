@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use pumpkin_plugin_api::{
-    Context, EventPriority, ItemStack, Player, Server,
+    Context, EventPriority, ItemStack, Server,
     events::{
         EventHandler, EventRef, InventoryClickEvent, PlayerDropItemEvent, PlayerInteractEvent,
         PlayerSwapHandsEvent,
@@ -11,9 +11,12 @@ use pumpkin_plugin_api::{
     events_wit::{ClickType, InteractAction},
 };
 
-use crate::{geometry::Vec3, state::PluginState, text};
+use crate::{state::PluginState, text};
 
-use super::super::{lifecycle::JoinResult, rules::is_wait_area_position, team::Team};
+use super::{
+    super::{lifecycle::JoinResult, team::Team},
+    in_wait_area,
+};
 
 /// Handles wait-area item drops and right-clicking the team selection concrete.
 pub(super) struct LobbyHandler {
@@ -24,18 +27,6 @@ impl LobbyHandler {
     fn new(state: Arc<PluginState>) -> Self {
         Self { state }
     }
-}
-
-fn player_position(player: &Player) -> Vec3<f64> {
-    let (x, y, z) = player.get_position();
-
-    Vec3::new(x, y, z)
-}
-
-fn in_wait_area(state: &PluginState, player: &Player) -> bool {
-    let config = state.config.read().expect("config lock poisoned");
-
-    is_wait_area_position(&config, player_position(player))
 }
 
 async fn is_lobby_selection_item(item: &ItemStack) -> bool {
@@ -133,13 +124,7 @@ impl EventHandler<PlayerInteractEvent> for LobbyHandler {
             return;
         }
 
-        let enabled = {
-            let config = self.state.config.read().expect("config lock poisoned");
-
-            config.game.enabled
-        };
-
-        if !enabled {
+        if !self.state.config().game.enabled {
             return;
         }
 
@@ -156,12 +141,7 @@ impl EventHandler<PlayerInteractEvent> for LobbyHandler {
 
         let _ = event.update(|event| event.cancelled = true);
 
-        let texts = self
-            .state
-            .texts
-            .read()
-            .expect("texts lock poisoned")
-            .clone();
+        let texts = self.state.texts();
         let message = match self
             .state
             .matches
