@@ -10,7 +10,9 @@ use pumpkin_plugin_api::{
 use crate::state::PluginState;
 
 use super::super::{
-    player::reset_player_at_spawn, rules::wait_spawn_target, scoreboard::refresh_scoreboard,
+    player::reset_player_at_spawn,
+    rules::wait_spawn_target,
+    scoreboard::{refresh_all_scoreboards, refresh_scoreboard},
 };
 
 /// Handles players joining the server.
@@ -66,11 +68,15 @@ impl EventHandler<PlayerLeaveEvent> for LeaveHandler {
 
         let name = data.player.get_name();
 
-        self.state.matches.remove_player(&name);
+        let removed = self.state.matches.remove_player(&name);
         self.state
             .matches
             .reset_if_no_team_players(&self.state, &server)
             .await;
+
+        if removed {
+            refresh_all_scoreboards(&self.state, &server);
+        }
     }
 }
 

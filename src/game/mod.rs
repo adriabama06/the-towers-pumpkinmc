@@ -24,7 +24,7 @@ use crate::state::PluginState;
 
 pub use lifecycle::{JoinResult, MatchManager};
 pub use scoreboard::refresh_all_scoreboards;
-pub use team::Team;
+pub use team::JoinTarget;
 
 /// Registers all game event handlers.
 pub fn register_handlers(context: &Context, state: Arc<PluginState>) {

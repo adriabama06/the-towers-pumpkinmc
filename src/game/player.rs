@@ -11,7 +11,7 @@ use crate::{
 
 use super::{
     rules::{TeleportTarget, spawn_target},
-    team::Team,
+    team::{RANDOM_LOBBY_SLOT, Team},
 };
 
 /// Clears the player's inventory, equipment and status, restoring full health and hunger.
@@ -139,16 +139,20 @@ async fn lobby_item(item: &str, display_name: &str) -> ItemStack {
     stack
 }
 
-/// Clears the player and gives the configured lobby team selection items in hotbar slots 4 and 6.
+/// Clears the player and gives the configured lobby team selection items in hotbar slots 4, 5 and 6.
 pub async fn apply_wait_loadout(player: &Player, texts: &Texts) {
     reset_player_state(player).await;
 
     let blue = lobby_item("blue_concrete", &texts.items.blue).await;
+    let random = lobby_item("nether_star", &texts.items.random).await;
     let red = lobby_item("red_concrete", &texts.items.red).await;
 
-    // Blue goes in hotbar slot 4 and red in slot 6; players are free to move them later.
+    // Blue goes in hotbar slot 4, random Nether Star in slot 5 and red in slot 6.
     player
         .set_inventory_item(Team::Blue.lobby_slot(), Some(blue))
+        .await;
+    player
+        .set_inventory_item(RANDOM_LOBBY_SLOT, Some(random))
         .await;
     player
         .set_inventory_item(Team::Red.lobby_slot(), Some(red))

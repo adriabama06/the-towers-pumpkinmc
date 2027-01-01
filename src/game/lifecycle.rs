@@ -28,13 +28,13 @@ use super::{
         prepare_match_snapshot, restore_dirty_snapshot, save_snapshot_file,
     },
     state::MatchState,
-    team::{Scores, Team},
+    team::{JoinTarget, Scores, Team, TeamCounts, random_bool, select_balanced_team},
 };
 
 /// Result of asking to join a team.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JoinResult {
-    Joined,
+    Joined(Team),
     AlreadyOnTeam(Team),
 }
 
@@ -92,9 +92,12 @@ pub(super) enum MoveEffect {
 pub(super) enum JoinStart {
     /// Caller must prepare the map (optionally reusing a cached snapshot) and then call
     /// `finish_preparation` or `fail_preparation`.
-    Prepare(Option<Arc<MapSnapshot>>),
+    Prepare {
+        team: Team,
+        cached_snapshot: Option<Arc<MapSnapshot>>,
+    },
     /// Player was added to an already active match.
-    Active,
+    Active(Team),
     AlreadyOnTeam(Team),
 }
 
@@ -145,6 +148,7 @@ impl MatchManager {
         }
     }
 
+    #[cfg(test)]
     pub fn scores(&self) -> Scores {
         let phase = self.phase.lock().expect("match phase lock poisoned");
 
@@ -154,26 +158,64 @@ impl MatchManager {
         }
     }
 
-    pub(super) fn begin_join(&self, player_name: &str, team: Team) -> Result<JoinStart, JoinError> {
+    /// Returns the current scores, per-team player counts and elapsed match seconds.
+    pub fn scoreboard_snapshot(&self) -> (Scores, TeamCounts, u64) {
+        let phase = self.phase.lock().expect("match phase lock poisoned");
+
+        match &*phase {
+            MatchPhase::Active { state, .. } => {
+                (state.scores(), state.team_counts(), state.elapsed_seconds())
+            }
+            _ => (Scores::default(), TeamCounts::default(), 0),
+        }
+    }
+
+    pub(super) fn begin_join(
+        &self,
+        player_name: &str,
+        target: JoinTarget,
+    ) -> Result<JoinStart, JoinError> {
         let mut phase = self.phase.lock().expect("match phase lock poisoned");
 
         match &mut *phase {
             MatchPhase::Idle { cached_snapshot } => {
+                let team = match target {
+                    JoinTarget::Team(team) => team,
+                    JoinTarget::Random => select_balanced_team(
+                        TeamCounts::default(),
+                        Scores::default(),
+                        random_bool(),
+                    ),
+                };
                 let cached = cached_snapshot.take();
                 *phase = MatchPhase::Preparing;
-                Ok(JoinStart::Prepare(cached))
+                Ok(JoinStart::Prepare {
+                    team,
+                    cached_snapshot: cached,
+                })
             }
 
             MatchPhase::Preparing | MatchPhase::Restoring => Err(JoinError::RestoringMap),
 
             MatchPhase::Active { state, .. } => match state.team_of(player_name) {
-                Some(current) if current == team => Ok(JoinStart::AlreadyOnTeam(current)),
-                Some(current) => Err(JoinError::TeamChangeNotAllowed(current)),
+                Some(current) => match target {
+                    JoinTarget::Random => Ok(JoinStart::AlreadyOnTeam(current)),
+                    JoinTarget::Team(team) if current == team => {
+                        Ok(JoinStart::AlreadyOnTeam(current))
+                    }
+                    JoinTarget::Team(_) => Err(JoinError::TeamChangeNotAllowed(current)),
+                },
                 None => {
+                    let team = match target {
+                        JoinTarget::Team(team) => team,
+                        JoinTarget::Random => {
+                            select_balanced_team(state.team_counts(), state.scores(), random_bool())
+                        }
+                    };
                     state
                         .join_team(player_name, team)
                         .map_err(JoinError::TeamChangeNotAllowed)?;
-                    Ok(JoinStart::Active)
+                    Ok(JoinStart::Active(team))
                 }
             },
         }
@@ -241,11 +283,15 @@ impl MatchManager {
     }
 
     /// Removes a player from the active match without restoring the map by itself.
-    pub fn remove_player(&self, player_name: &str) {
+    ///
+    /// Returns `true` if the player was assigned to a team.
+    pub fn remove_player(&self, player_name: &str) -> bool {
         let mut phase = self.phase.lock().expect("match phase lock poisoned");
 
         if let MatchPhase::Active { state, .. } = &mut *phase {
-            state.remove_player(player_name);
+            state.remove_player(player_name)
+        } else {
+            false
         }
     }
 
@@ -408,10 +454,6 @@ impl MatchManager {
         };
 
         let due = state.tick_events(events_config);
-        if due.is_empty() {
-            return None;
-        }
-
         let chests = due.chest_refill.then(|| Arc::clone(original_chests));
 
         Some(ScheduledMatchAction {
@@ -480,28 +522,31 @@ impl MatchManager {
         state: &Arc<PluginState>,
         server: &Server,
         player: &Player,
-        team: Team,
+        target: JoinTarget,
     ) -> Result<JoinResult, JoinError> {
-        let (game_area, target) = {
+        let game_area = {
             let config = state.config();
 
             if !config.game.enabled {
                 return Err(JoinError::Disabled);
             }
 
-            (config.game.area, team_spawn_target(&config, team))
+            config.game.area
         };
 
         let player_name = player.get_name();
 
-        match self.begin_join(&player_name, team)? {
+        let team = match self.begin_join(&player_name, target)? {
             JoinStart::AlreadyOnTeam(current_team) => {
                 return Ok(JoinResult::AlreadyOnTeam(current_team));
             }
 
-            JoinStart::Active => {}
+            JoinStart::Active(team) => team,
 
-            JoinStart::Prepare(cached_snapshot) => {
+            JoinStart::Prepare {
+                team,
+                cached_snapshot,
+            } => {
                 let world = player.get_world();
                 match prepare_match_snapshot(
                     &state.data_folder,
@@ -520,6 +565,7 @@ impl MatchManager {
                         let original_chests = snapshot.saved_chests();
                         self.finish_preparation(&player_name, team, snapshot, original_chests);
                         self.start_event_task(Arc::clone(state));
+                        team
                     }
 
                     Err(err) => {
@@ -529,14 +575,15 @@ impl MatchManager {
                     }
                 }
             }
-        }
+        };
 
+        let spawn_target = team_spawn_target(&state.config(), team);
         let texts = state.texts();
 
-        reset_player_at_spawn(player, Some(team), target, &texts).await;
+        reset_player_at_spawn(player, Some(team), spawn_target, &texts).await;
         refresh_all_scoreboards(state, server);
 
-        Ok(JoinResult::Joined)
+        Ok(JoinResult::Joined(team))
     }
 
     /// Teleports everyone to the waiting spawn, announces the winner with the match-end

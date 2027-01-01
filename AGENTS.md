@@ -17,7 +17,7 @@
 
 ## Local Pumpkin testing
 
-- `./run-server.sh` downloads Pumpkin `0.3.0+26.4-26.70` into ignored `.pumpkin/`, patches `pumpkin.toml` (hot reload, offline Java on `0.0.0.0:${PUMPKIN_PORT:-25566}`, Bedrock off), pre-approves `fs.read.data`/`fs.write.data` via `[plugins.overrides.thetowers]`, builds/copies the plugin and starts the server. Requires `python3` and `curl`.
+- `./run-server.sh` downloads Pumpkin `0.3.0+26.4-26.70` into ignored `.pumpkin/`, patches `pumpkin.toml` (hot reload, Java online mode on `0.0.0.0:${PUMPKIN_PORT:-25566}` unless `ONLINE_MODE=false`, Bedrock off), pre-approves `fs.read.data`/`fs.write.data` via `[plugins.overrides.thetowers]`, builds/copies the plugin and starts the server. Requires `python3` and `curl`.
 - Port `25565` is commonly occupied on the dev machine; the script defaults to `25566`.
 - While the server runs, `./scripts/build-plugin.sh` rebuilds and copies `thetowers.wasm` to `.pumpkin/plugins/`; Pumpkin hot-reloads it automatically. Local plugin config is `.pumpkin/plugins/data/thetowers/config.toml`.
 - Do not commit `.pumpkin/` or `target/`.

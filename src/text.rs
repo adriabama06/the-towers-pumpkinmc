@@ -21,6 +21,8 @@ pub const DEFAULT_TEXT: &str = r#"# The Towers text and messages
 [items]
 # Display name of the blue team selection item.
 blue = "&9Join Blue Team"
+# Display name of the random team selection item (Nether Star).
+random = "&eJoin Random Team"
 # Display name of the red team selection item.
 red = "&cJoin Red Team"
 
@@ -33,7 +35,7 @@ joined_team = "&aYou joined the {team} team."
 already_on_team = "&eYou are already on the {team} team."
 team_change_not_allowed = "&cYou are already on the {team} team and cannot change teams."
 missing_team = "&cMissing or invalid team."
-unknown_team = "&cUnknown team. Use '/join blue' or '/join red'."
+unknown_team = "&cUnknown team. Use '/join blue', '/join red', or '/join random'."
 players_only = "&cOnly players can join a team."
 
 # Game state and errors.
@@ -64,10 +66,11 @@ reload_failed = "&cFailed to reload configuration or texts: {error}"
 title = "&6&lThe Towers"
 # Text shown by {team} while the player is not on a team.
 waiting = "Not on a team"
-# Sidebar lines (up to 15). Placeholders: {blue}, {red} and {team}.
+# Sidebar lines (up to 15). Placeholders: {blue}, {red}, {blue_players}, {red_players}, {win_points}, {time} and {team}.
 lines = [
-    "&9Blue: &f{blue}",
-    "&cRed: &f{red}",
+    "&9Blue: &f{blue}/{win_points} &7({blue_players})",
+    "&cRed: &f{red}/{win_points} &7({red_players})",
+    "&7Time: &f{time}",
     "&7Team: &f{team}",
 ]
 "#;
@@ -86,6 +89,7 @@ pub struct Texts {
 #[serde(default, deny_unknown_fields)]
 pub struct ItemTexts {
     pub blue: String,
+    pub random: String,
     pub red: String,
 }
 
@@ -134,6 +138,7 @@ impl Default for ItemTexts {
     fn default() -> Self {
         Self {
             blue: "&9Join Blue Team".into(),
+            random: "&eJoin Random Team".into(),
             red: "&cJoin Red Team".into(),
         }
     }
@@ -148,7 +153,8 @@ impl Default for Messages {
             team_change_not_allowed:
                 "&cYou are already on the {team} team and cannot change teams.".into(),
             missing_team: "&cMissing or invalid team.".into(),
-            unknown_team: "&cUnknown team. Use '/join blue' or '/join red'.".into(),
+            unknown_team: "&cUnknown team. Use '/join blue', '/join red', or '/join random'."
+                .into(),
             players_only: "&cOnly players can join a team.".into(),
             game_disabled: "&cThe game is currently disabled.".into(),
             restoring_map: "&eThe map is being restored. Try again in a moment.".into(),
@@ -182,8 +188,9 @@ impl Default for ScoreboardTexts {
             title: "&6&lThe Towers".into(),
             waiting: "Not on a team".into(),
             lines: vec![
-                "&9Blue: &f{blue}".into(),
-                "&cRed: &f{red}".into(),
+                "&9Blue: &f{blue}/{win_points} &7({blue_players})".into(),
+                "&cRed: &f{red}/{win_points} &7({red_players})".into(),
+                "&7Time: &f{time}".into(),
                 "&7Team: &f{team}".into(),
             ],
         }

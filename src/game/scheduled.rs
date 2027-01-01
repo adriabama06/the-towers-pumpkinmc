@@ -8,6 +8,7 @@ use tracing::info;
 use crate::state::PluginState;
 
 use super::{
+    scoreboard::refresh_all_scoreboards,
     snapshot::{SavedChest, resolve_world, restore_chests},
     state::DueMatchEvents,
 };
@@ -104,6 +105,12 @@ async fn run_scheduled_match_events(state: &PluginState, server: &Server) {
     let Some(action) = state.matches.tick_match_events(&config.events) else {
         return;
     };
+
+    refresh_all_scoreboards(state, server);
+
+    if action.due.is_empty() {
+        return;
+    }
 
     let Some(world) = resolve_world(server, &action.world_name) else {
         return;

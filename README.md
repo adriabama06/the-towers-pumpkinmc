@@ -124,14 +124,16 @@ On first load the plugin also creates `plugins/data/thetowers/text.toml` with th
 ```toml
 [items]
 blue = "&9Join Blue Team"
+random = "&eJoin Random Team"
 red = "&cJoin Red Team"
 
 [scoreboard]
 title = "&6&lThe Towers"
 waiting = "Not on a team"
 lines = [
-    "&9Blue: &f{blue}",
-    "&cRed: &f{red}",
+    "&9Blue: &f{blue}/{win_points} &7({blue_players})",
+    "&cRed: &f{red}/{win_points} &7({red_players})",
+    "&7Time: &f{time}",
     "&7Team: &f{team}",
 ]
 
@@ -141,7 +143,7 @@ joined_team = "&aYou joined the {team} team."
 already_on_team = "&eYou are already on the {team} team."
 team_change_not_allowed = "&cYou are already on the {team} team and cannot change teams."
 missing_team = "&cMissing or invalid team."
-unknown_team = "&cUnknown team. Use '/join blue' or '/join red'."
+unknown_team = "&cUnknown team. Use '/join blue', '/join red', or '/join random'."
 players_only = "&cOnly players can join a team."
 game_disabled = "&cThe game is currently disabled."
 restoring_map = "&eThe map is being restored. Try again in a moment."
@@ -162,16 +164,16 @@ config_reloaded = "&aConfiguration and texts reloaded:"
 reload_failed = "&cFailed to reload configuration or texts: {error}"
 ```
 
-- `items.blue` and `items.red` are the display names of the two lobby concrete items.
+- `items.blue`, `items.random` and `items.red` are the display names of the three lobby selection items (blue concrete, Nether Star and red concrete).
 - `messages.prefix` is prepended to every plugin chat message and defaults to `&6[The Towers]&r `.
-- `scoreboard.title`, `scoreboard.waiting` and `scoreboard.lines` customize the sidebar. The title and lines support Minecraft color/style codes with `&` or `§`; the lines support `{blue}`, `{red}` and `{team}` placeholders (`{team}` falls back to `scoreboard.waiting` when the player has no team) and at most 15 lines.
+- `scoreboard.title`, `scoreboard.waiting` and `scoreboard.lines` customize the sidebar. The title and lines support Minecraft color/style codes with `&` or `§`; the lines support `{blue}`, `{red}`, `{blue_players}`, `{red_players}`, `{win_points}`, `{time}` (`MM:SS`, minutes can exceed 60) and `{team}` placeholders (`{team}` falls back to `scoreboard.waiting` when the player has no team) and at most 15 lines.
 - All messages are in English and support Minecraft color/style codes with either `&` or `§` (`&0`-`&f`, `&l`, `&o`, `&n`, `&m`, `&k`, `&r`, and `&x&R&R&G&G&B&B` hex colors).
 - Placeholders such as `{team}`, `{player}`, `{blue}`, `{red}`, `{version}`, `{key}`, `{value}`, `{blocks}`, `{entities}` and `{error}` are replaced at runtime.
 - Unknown fields are rejected; missing fields fall back to the built-in defaults.
 
 ### Commands
 
-- `/join <blue|red>`: adds the player to the selected team and teleports them to its spawn (while the game is enabled). Players cannot switch teams after joining; teams reset after a game ends.
+- `/join <blue|red|random>`: adds the player to the selected team (or balances into the team with fewer players, then fewer points, then random on a tie) and teleports them to its spawn (while the game is enabled). Players cannot switch teams after joining; teams reset after a game ends.
 - `/towers`: shows the current plugin version.
 - `/towers config`: shows the currently loaded configuration, one entry per line.
 - `/towers set <key> <value>`: updates a value in `config.toml`, validates it, saves the file and applies it immediately. Comments in the file are preserved.
@@ -203,10 +205,10 @@ Anywhere a point is expected, `player.position` is replaced with the executing p
 
 While `game.enabled = true`:
 
-- Joining the server teleports the player to `wait.spawn`, clears their inventory and gives them one `blue_concrete` in hotbar slot 4 and one `red_concrete` in hotbar slot 6. While in `wait.area`, team selection items cannot be moved to other inventory slots, swapped to the offhand or dropped.
+- Joining the server teleports the player to `wait.spawn`, clears their inventory and gives them one `blue_concrete` in hotbar slot 4, one `nether_star` in hotbar slot 5 and one `red_concrete` in hotbar slot 6. While in `wait.area`, team selection items cannot be moved to other inventory slots, swapped to the offhand or dropped.
 - Spawn teleports face horizontally (pitch `0`): at a team spawn the player looks away from the center of their own cage, and at `wait.spawn` the player looks toward the midpoint between the blue and red spawns.
 - Players without a team are sent back to `wait.spawn` with a fresh wait inventory when they leave `wait.area`.
-- Right-clicking with `blue_concrete` joins the blue team, and right-clicking with `red_concrete` joins the red team (same behavior as `/join blue` and `/join red`).
+- Right-clicking with `blue_concrete` joins the blue team, `nether_star` runs random/balanced team selection (`/join random`), and `red_concrete` joins the red team (same behavior as `/join blue`, `/join random` and `/join red`).
 - When a player joins a team, their inventory is cleared and they receive a full set of team-colored leather armor already equipped (helmet, chestplate, leggings and boots).
 - Players on a team are sent to their team spawn when they enter `wait.area`.
 - Players inside `wait.area` cannot take damage or die, their health and hunger are kept at 100%, and they cannot drop any item (including drops from the inventory screen).
@@ -241,7 +243,7 @@ Start the local test server:
 The script:
 
 1. Downloads the Pumpkin binary (`0.3.0+26.4-26.70`) into `.pumpkin/` if missing.
-2. Generates `.pumpkin/pumpkin.toml` and enables `hot_reload = true`, offline mode, disables Bedrock, sets port `25566` (can be changed with `PUMPKIN_PORT=25567 ./run-server.sh`) and pre-approves the plugin's data-folder permissions.
+2. Generates `.pumpkin/pumpkin.toml` and enables `hot_reload = true`, Java online mode (disable with `ONLINE_MODE=false ./run-server.sh`), disables Bedrock, sets port `25566` (can be changed with `PUMPKIN_PORT=25567 ./run-server.sh`) and pre-approves the plugin's data-folder permissions.
 3. Builds the plugin in release mode and copies `thetowers.wasm` to `.pumpkin/plugins/`.
 4. Starts the server in `.pumpkin/` (connect to `localhost:25566`).
 

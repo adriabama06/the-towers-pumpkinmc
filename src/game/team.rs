@@ -1,9 +1,93 @@
-//! Teams and match scores.
+//! Teams, team selection targets, player counts and match scores.
+
+use std::{cmp::Ordering, collections::hash_map::RandomState, hash::BuildHasher};
 
 use crate::{
     config::Config,
     geometry::{Cuboid, Vec3},
 };
+
+/// Hotbar slot (0-8) where the random-team Nether Star is placed (hotbar slot 5).
+pub const RANDOM_LOBBY_SLOT: u8 = 4;
+
+/// Target requested by `/join <team|random>` or a lobby selection item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinTarget {
+    Team(Team),
+    Random,
+}
+
+impl JoinTarget {
+    pub fn parse(input: &str) -> Option<Self> {
+        if let Some(team) = Team::parse(input) {
+            return Some(Self::Team(team));
+        }
+
+        match input.trim().to_ascii_lowercase().as_str() {
+            "random" => Some(Self::Random),
+            _ => None,
+        }
+    }
+
+    /// Returns the join target selected by a lobby item.
+    pub fn from_lobby_item(registry_key: &str) -> Option<Self> {
+        if let Some(team) = Team::from_lobby_item(registry_key) {
+            return Some(Self::Team(team));
+        }
+
+        let key = registry_key
+            .strip_prefix("minecraft:")
+            .unwrap_or(registry_key);
+
+        match key {
+            "nether_star" => Some(Self::Random),
+            _ => None,
+        }
+    }
+}
+
+/// Number of players currently assigned to each team.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TeamCounts {
+    pub blue: usize,
+    pub red: usize,
+}
+
+impl TeamCounts {
+    pub const fn get(self, team: Team) -> usize {
+        match team {
+            Team::Blue => self.blue,
+            Team::Red => self.red,
+        }
+    }
+}
+
+/// Selects a team for `/join random`:
+/// 1. The team with fewer players.
+/// 2. On a tie, the team with fewer points.
+/// 3. On a full tie, `Team::Blue` if `blue_on_tie` is true, otherwise `Team::Red`.
+pub fn select_balanced_team(counts: TeamCounts, scores: Scores, blue_on_tie: bool) -> Team {
+    match counts.blue.cmp(&counts.red) {
+        Ordering::Less => Team::Blue,
+        Ordering::Greater => Team::Red,
+        Ordering::Equal => match scores.blue.cmp(&scores.red) {
+            Ordering::Less => Team::Blue,
+            Ordering::Greater => Team::Red,
+            Ordering::Equal => {
+                if blue_on_tie {
+                    Team::Blue
+                } else {
+                    Team::Red
+                }
+            }
+        },
+    }
+}
+
+/// Returns a pseudo-random boolean seeded from the runtime's random state.
+pub fn random_bool() -> bool {
+    RandomState::new().hash_one(0u8) & 1 == 0
+}
 
 /// The two teams available in the game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

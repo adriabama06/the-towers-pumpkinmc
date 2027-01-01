@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the plugin and starts a local Pumpkin test server.
 # Usage: ./run-server.sh
-# Optional variables: PUMPKIN_PORT (default 25566).
+# Optional variables: PUMPKIN_PORT (default 25566), ONLINE_MODE (default true).
 # While the server is running, ./scripts/build-plugin.sh rebuilds and copies the
 # plugin; Pumpkin hot-reloads it thanks to hot_reload = true.
 set -euo pipefail
@@ -10,6 +10,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER_DIR="$ROOT/.pumpkin"
 PUMPKIN_VERSION="0.3.0+26.4-26.70"
 PUMPKIN_PORT="${PUMPKIN_PORT:-25566}"
+ONLINE_MODE="${ONLINE_MODE:-true}"
 PUMPKIN_BIN="$SERVER_DIR/pumpkin"
 
 detect_asset() {
@@ -45,14 +46,14 @@ if [[ ! -f "$SERVER_DIR/pumpkin.toml" ]]; then
     (cd "$SERVER_DIR" && "$PUMPKIN_BIN" --init-settings >/dev/null 2>&1 || true)
 fi
 
-# Local development settings: hot reload, offline mode, a dedicated port
-# (to avoid clashing with another server on 25565), Bedrock disabled and the
-# plugin's data-folder permissions pre-approved.
-python3 - "$SERVER_DIR/pumpkin.toml" "$PUMPKIN_PORT" <<'PY'
+# Local development settings: hot reload, Java online mode (overridable via
+# ONLINE_MODE), a dedicated port (to avoid clashing with another server on
+# 25565), Bedrock disabled and the plugin's data-folder permissions pre-approved.
+python3 - "$SERVER_DIR/pumpkin.toml" "$PUMPKIN_PORT" "$ONLINE_MODE" <<'PY'
 import re
 import sys
 
-path, port = sys.argv[1], sys.argv[2]
+path, port, online_mode = sys.argv[1], sys.argv[2], sys.argv[3]
 with open(path, "r", encoding="utf-8") as f:
     text = f.read()
 
@@ -74,7 +75,7 @@ def set_key(text, section, key, value):
 
 
 text = set_key(text, "plugins", "hot_reload", "true")
-text = set_key(text, "networking.java", "online_mode", "false")
+text = set_key(text, "networking.java", "online_mode", online_mode)
 text = set_key(text, "networking.java", "address", f'"0.0.0.0:{port}"')
 text = set_key(text, "networking.bedrock", "enabled", "false")
 

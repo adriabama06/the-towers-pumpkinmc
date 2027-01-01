@@ -86,16 +86,30 @@ struct LastAttacker {
     at: Instant,
 }
 
-/// Teams and scores of an active match.
+/// Teams, scores and elapsed time of an active match.
 ///
 /// Kept inside `MatchPhase::Active` and managed by `MatchManager`.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct MatchState {
     teams: BTreeMap<String, Team>,
     scores: Scores,
+    started_at: Instant,
     last_attackers: BTreeMap<String, LastAttacker>,
     dirty_blocks: BTreeSet<Vec3<i32>>,
     event_timers: MatchEventTimers,
+}
+
+impl Default for MatchState {
+    fn default() -> Self {
+        Self {
+            teams: BTreeMap::new(),
+            scores: Scores::default(),
+            started_at: Instant::now(),
+            last_attackers: BTreeMap::new(),
+            dirty_blocks: BTreeSet::new(),
+            event_timers: MatchEventTimers::default(),
+        }
+    }
 }
 
 impl MatchState {
@@ -115,9 +129,9 @@ impl MatchState {
         Ok(())
     }
 
-    pub fn remove_player(&mut self, player_name: &str) {
-        self.teams.remove(player_name);
+    pub fn remove_player(&mut self, player_name: &str) -> bool {
         self.last_attackers.remove(player_name);
+        self.teams.remove(player_name).is_some()
     }
 
     /// Records the most recent player who damaged `victim`.
@@ -145,6 +159,25 @@ impl MatchState {
     /// Returns whether any player is currently assigned to a team.
     pub fn has_team_players(&self) -> bool {
         !self.teams.is_empty()
+    }
+
+    /// Returns the current number of players on each team.
+    pub fn team_counts(&self) -> super::team::TeamCounts {
+        let mut counts = super::team::TeamCounts::default();
+
+        for &team in self.teams.values() {
+            match team {
+                Team::Blue => counts.blue += 1,
+                Team::Red => counts.red += 1,
+            }
+        }
+
+        counts
+    }
+
+    /// Returns the elapsed match time in whole seconds since this match started.
+    pub fn elapsed_seconds(&self) -> u64 {
+        self.started_at.elapsed().as_secs()
     }
 
     pub const fn scores(&self) -> Scores {

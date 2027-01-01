@@ -14,7 +14,7 @@ use pumpkin_plugin_api::{
 use crate::{state::PluginState, text};
 
 use super::{
-    super::{lifecycle::JoinResult, team::Team},
+    super::{lifecycle::JoinResult, team::JoinTarget},
     in_wait_area,
 };
 
@@ -32,7 +32,7 @@ impl LobbyHandler {
 async fn is_lobby_selection_item(item: &ItemStack) -> bool {
     let item_key = item.get_registry_key().await;
 
-    Team::from_lobby_item(&item_key).is_some()
+    JoinTarget::from_lobby_item(&item_key).is_some()
 }
 
 impl EventHandler<PlayerDropItemEvent> for LobbyHandler {
@@ -135,7 +135,7 @@ impl EventHandler<PlayerInteractEvent> for LobbyHandler {
         let item_key = item.get_registry_key().await;
         drop(item);
 
-        let Some(team) = Team::from_lobby_item(&item_key) else {
+        let Some(target) = JoinTarget::from_lobby_item(&item_key) else {
             return;
         };
 
@@ -145,10 +145,10 @@ impl EventHandler<PlayerInteractEvent> for LobbyHandler {
         let message = match self
             .state
             .matches
-            .join_team(&self.state, &server, player, team)
+            .join_team(&self.state, &server, player, target)
             .await
         {
-            Ok(JoinResult::Joined) => texts.format_message(
+            Ok(JoinResult::Joined(team)) => texts.format_message(
                 &texts.messages.joined_team,
                 &[("team", team.display_name())],
             ),

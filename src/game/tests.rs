@@ -4,10 +4,10 @@ use super::{
         MoveDecision, MoveMessage, MoveSound, are_teammates, evaluate_move, is_protected_position,
         is_wait_area_position, team_spawn_target, wait_spawn_target,
     },
-    scoreboard::scoreboard_lines,
+    scoreboard::{ScoreboardData, format_elapsed_time, scoreboard_lines},
     snapshot::MapSnapshot,
     state::{DueMatchEvents, MatchState},
-    team::{Scores, Team},
+    team::{JoinTarget, RANDOM_LOBBY_SLOT, Scores, Team, TeamCounts, select_balanced_team},
 };
 
 use crate::{config::Config, geometry::Vec3, text::Texts};
@@ -37,8 +37,11 @@ fn outside(cuboid: crate::geometry::Cuboid) -> Vec3<f64> {
 fn active_manager(config: &Config) -> MatchManager {
     let manager = MatchManager::new();
     assert_eq!(
-        manager.begin_join("alice", Team::Blue),
-        Ok(JoinStart::Prepare(None))
+        manager.begin_join("alice", JoinTarget::Team(Team::Blue)),
+        Ok(JoinStart::Prepare {
+            team: Team::Blue,
+            cached_snapshot: None,
+        })
     );
     manager.finish_preparation(
         "alice",
@@ -55,10 +58,18 @@ fn parses_team_names_case_insensitively() {
     assert_eq!(Team::parse("BLUE"), Some(Team::Blue));
     assert_eq!(Team::parse("Red"), Some(Team::Red));
     assert_eq!(Team::parse("green"), None);
+
+    assert_eq!(
+        JoinTarget::parse("blue"),
+        Some(JoinTarget::Team(Team::Blue))
+    );
+    assert_eq!(JoinTarget::parse("RED"), Some(JoinTarget::Team(Team::Red)));
+    assert_eq!(JoinTarget::parse("Random"), Some(JoinTarget::Random));
+    assert_eq!(JoinTarget::parse("green"), None);
 }
 
 #[test]
-fn maps_lobby_concrete_items_to_teams() {
+fn maps_lobby_items_to_join_targets() {
     assert_eq!(
         Team::from_lobby_item("minecraft:blue_concrete"),
         Some(Team::Blue)
@@ -69,12 +80,88 @@ fn maps_lobby_concrete_items_to_teams() {
     );
     assert_eq!(Team::from_lobby_item("blue_concrete"), Some(Team::Blue));
     assert_eq!(Team::from_lobby_item("minecraft:stone"), None);
+
+    assert_eq!(
+        JoinTarget::from_lobby_item("minecraft:blue_concrete"),
+        Some(JoinTarget::Team(Team::Blue))
+    );
+    assert_eq!(
+        JoinTarget::from_lobby_item("minecraft:nether_star"),
+        Some(JoinTarget::Random)
+    );
+    assert_eq!(
+        JoinTarget::from_lobby_item("nether_star"),
+        Some(JoinTarget::Random)
+    );
+    assert_eq!(
+        JoinTarget::from_lobby_item("minecraft:red_concrete"),
+        Some(JoinTarget::Team(Team::Red))
+    );
+    assert_eq!(JoinTarget::from_lobby_item("minecraft:stone"), None);
 }
 
 #[test]
-fn lobby_items_use_hotbar_slots_four_and_six() {
+fn lobby_items_use_hotbar_slots_four_five_and_six() {
     assert_eq!(Team::Blue.lobby_slot(), 3);
+    assert_eq!(RANDOM_LOBBY_SLOT, 4);
     assert_eq!(Team::Red.lobby_slot(), 5);
+}
+
+#[test]
+fn random_team_selection_prefers_fewer_players_then_fewer_points_then_random() {
+    // Fewer players wins regardless of score.
+    assert_eq!(
+        select_balanced_team(
+            TeamCounts { blue: 1, red: 2 },
+            Scores { blue: 5, red: 0 },
+            false
+        ),
+        Team::Blue
+    );
+    assert_eq!(
+        select_balanced_team(
+            TeamCounts { blue: 3, red: 2 },
+            Scores { blue: 0, red: 5 },
+            true
+        ),
+        Team::Red
+    );
+
+    // Equal players -> fewer points wins.
+    assert_eq!(
+        select_balanced_team(
+            TeamCounts { blue: 2, red: 2 },
+            Scores { blue: 1, red: 3 },
+            false
+        ),
+        Team::Blue
+    );
+    assert_eq!(
+        select_balanced_team(
+            TeamCounts { blue: 2, red: 2 },
+            Scores { blue: 4, red: 2 },
+            true
+        ),
+        Team::Red
+    );
+
+    // Equal players and equal points -> uses the random tie-breaker.
+    assert_eq!(
+        select_balanced_team(
+            TeamCounts { blue: 2, red: 2 },
+            Scores { blue: 3, red: 3 },
+            true
+        ),
+        Team::Blue
+    );
+    assert_eq!(
+        select_balanced_team(
+            TeamCounts { blue: 2, red: 2 },
+            Scores { blue: 3, red: 3 },
+            false
+        ),
+        Team::Red
+    );
 }
 
 #[test]
@@ -330,7 +417,10 @@ fn reaching_win_points_enters_restoring_and_blocks_joins_until_restored() {
     config.win_points = 2;
 
     let manager = active_manager(&config);
-    assert_eq!(manager.begin_join("bob", Team::Red), Ok(JoinStart::Active));
+    assert_eq!(
+        manager.begin_join("bob", JoinTarget::Team(Team::Red)),
+        Ok(JoinStart::Active(Team::Red))
+    );
 
     let enemy_cage = config.teams.red.cage;
     let outside_cage = outside(enemy_cage);
@@ -367,7 +457,7 @@ fn reaching_win_points_enters_restoring_and_blocks_joins_until_restored() {
     assert_eq!(manager.team_of("alice"), None);
     assert_eq!(manager.scores(), Scores::default());
     assert_eq!(
-        manager.begin_join("carol", Team::Red),
+        manager.begin_join("carol", JoinTarget::Team(Team::Red)),
         Err(JoinError::RestoringMap)
     );
     assert_eq!(manager.begin_reset_without_players(), None);
@@ -377,8 +467,11 @@ fn reaching_win_points_enters_restoring_and_blocks_joins_until_restored() {
     // Once restoration finishes, a new match can be prepared from `Idle` and reuses
     // the cached snapshot without re-reading it from disk.
     assert_eq!(
-        manager.begin_join("carol", Team::Red),
-        Ok(JoinStart::Prepare(Some(expected_snapshot)))
+        manager.begin_join("carol", JoinTarget::Team(Team::Red)),
+        Ok(JoinStart::Prepare {
+            team: Team::Red,
+            cached_snapshot: Some(expected_snapshot),
+        })
     );
 }
 
@@ -389,13 +482,16 @@ fn first_join_prepares_match_and_failed_preparation_rolls_back() {
 
     assert_eq!(manager.scores(), Scores::default());
     assert_eq!(
-        manager.begin_join("alice", Team::Blue),
-        Ok(JoinStart::Prepare(None))
+        manager.begin_join("alice", JoinTarget::Team(Team::Blue)),
+        Ok(JoinStart::Prepare {
+            team: Team::Blue,
+            cached_snapshot: None,
+        })
     );
 
     // While preparing, a second join sees the arena as busy.
     assert_eq!(
-        manager.begin_join("bob", Team::Red),
+        manager.begin_join("bob", JoinTarget::Team(Team::Red)),
         Err(JoinError::RestoringMap)
     );
 
@@ -403,8 +499,11 @@ fn first_join_prepares_match_and_failed_preparation_rolls_back() {
 
     // Failed preparation leaves no half-initialized match behind.
     assert_eq!(
-        manager.begin_join("alice", Team::Blue),
-        Ok(JoinStart::Prepare(None))
+        manager.begin_join("alice", JoinTarget::Team(Team::Blue)),
+        Ok(JoinStart::Prepare {
+            team: Team::Blue,
+            cached_snapshot: None,
+        })
     );
     manager.finish_preparation(
         "alice",
@@ -415,14 +514,22 @@ fn first_join_prepares_match_and_failed_preparation_rolls_back() {
 
     assert_eq!(manager.team_of("alice"), Some(Team::Blue));
     assert_eq!(
-        manager.begin_join("alice", Team::Blue),
+        manager.begin_join("alice", JoinTarget::Team(Team::Blue)),
         Ok(JoinStart::AlreadyOnTeam(Team::Blue))
     );
     assert_eq!(
-        manager.begin_join("alice", Team::Red),
+        manager.begin_join("alice", JoinTarget::Random),
+        Ok(JoinStart::AlreadyOnTeam(Team::Blue))
+    );
+    assert_eq!(
+        manager.begin_join("alice", JoinTarget::Team(Team::Red)),
         Err(JoinError::TeamChangeNotAllowed(Team::Blue))
     );
-    assert_eq!(manager.begin_join("bob", Team::Red), Ok(JoinStart::Active));
+    // Blue has 1 player and Red has 0, so `/join random` places Bob on Red.
+    assert_eq!(
+        manager.begin_join("bob", JoinTarget::Random),
+        Ok(JoinStart::Active(Team::Red))
+    );
     assert_eq!(manager.team_of("bob"), Some(Team::Red));
 }
 
@@ -557,8 +664,11 @@ fn empty_teams_trigger_match_reset_only_while_a_match_is_active() {
     assert!(manager.begin_reset_without_players().is_none());
 
     assert_eq!(
-        manager.begin_join("alice", Team::Blue),
-        Ok(JoinStart::Prepare(None))
+        manager.begin_join("alice", JoinTarget::Team(Team::Blue)),
+        Ok(JoinStart::Prepare {
+            team: Team::Blue,
+            cached_snapshot: None,
+        })
     );
     let snapshot = std::sync::Arc::new(MapSnapshot::synthetic(config.game.area));
     manager.finish_preparation(
@@ -567,7 +677,10 @@ fn empty_teams_trigger_match_reset_only_while_a_match_is_active() {
         std::sync::Arc::clone(&snapshot),
         Vec::new(),
     );
-    assert_eq!(manager.begin_join("bob", Team::Red), Ok(JoinStart::Active));
+    assert_eq!(
+        manager.begin_join("bob", JoinTarget::Team(Team::Red)),
+        Ok(JoinStart::Active(Team::Red))
+    );
 
     manager.record_dirty_block(Vec3::new(1, 65, 2));
 
@@ -592,23 +705,46 @@ fn empty_teams_trigger_match_reset_only_while_a_match_is_active() {
 }
 
 #[test]
-fn scoreboard_shows_scores_and_current_team() {
+fn formats_elapsed_time_with_unbounded_minutes() {
+    assert_eq!(format_elapsed_time(0), "00:00");
+    assert_eq!(format_elapsed_time(9), "00:09");
+    assert_eq!(format_elapsed_time(330), "05:30");
+    assert_eq!(format_elapsed_time(3920), "65:20");
+    assert_eq!(format_elapsed_time(6000), "100:00");
+}
+
+#[test]
+fn scoreboard_shows_scores_players_goal_time_and_current_team() {
     let texts = Texts::default();
-    let scores = Scores { blue: 3, red: 5 };
+    let data = ScoreboardData {
+        scores: Scores { blue: 3, red: 5 },
+        players: TeamCounts { blue: 4, red: 2 },
+        win_points: 8,
+        elapsed_seconds: 3920,
+        team: None,
+    };
 
     assert_eq!(
-        scoreboard_lines(&texts, scores, None),
+        scoreboard_lines(&texts, data),
         [
-            "&9Blue: &f3".to_string(),
-            "&cRed: &f5".to_string(),
+            "&9Blue: &f3/8 &7(4)".to_string(),
+            "&cRed: &f5/8 &7(2)".to_string(),
+            "&7Time: &f65:20".to_string(),
             "&7Team: &fNot on a team".to_string(),
         ]
     );
     assert_eq!(
-        scoreboard_lines(&texts, scores, Some(Team::Red)),
+        scoreboard_lines(
+            &texts,
+            ScoreboardData {
+                team: Some(Team::Red),
+                ..data
+            }
+        ),
         [
-            "&9Blue: &f3".to_string(),
-            "&cRed: &f5".to_string(),
+            "&9Blue: &f3/8 &7(4)".to_string(),
+            "&cRed: &f5/8 &7(2)".to_string(),
+            "&7Time: &f65:20".to_string(),
             "&7Team: &fRed".to_string(),
         ]
     );
@@ -618,16 +754,37 @@ fn scoreboard_shows_scores_and_current_team() {
 fn scoreboard_lines_use_custom_texts_and_placeholders() {
     let mut texts = Texts::default();
     texts.scoreboard.waiting = "Waiting".into();
-    texts.scoreboard.lines = vec!["B={blue} R={red}".into(), "You: {team}".into()];
-    let scores = Scores { blue: 1, red: 7 };
+    texts.scoreboard.lines = vec![
+        "B={blue}/{win_points}({blue_players}) R={red}/{win_points}({red_players})".into(),
+        "T={time} You: {team}".into(),
+    ];
+    let data = ScoreboardData {
+        scores: Scores { blue: 1, red: 7 },
+        players: TeamCounts { blue: 3, red: 4 },
+        win_points: 10,
+        elapsed_seconds: 125,
+        team: None,
+    };
 
     assert_eq!(
-        scoreboard_lines(&texts, scores, None),
-        ["B=1 R=7".to_string(), "You: Waiting".to_string()]
+        scoreboard_lines(&texts, data),
+        [
+            "B=1/10(3) R=7/10(4)".to_string(),
+            "T=02:05 You: Waiting".to_string(),
+        ]
     );
     assert_eq!(
-        scoreboard_lines(&texts, scores, Some(Team::Blue)),
-        ["B=1 R=7".to_string(), "You: Blue".to_string()]
+        scoreboard_lines(
+            &texts,
+            ScoreboardData {
+                team: Some(Team::Blue),
+                ..data
+            }
+        ),
+        [
+            "B=1/10(3) R=7/10(4)".to_string(),
+            "T=02:05 You: Blue".to_string(),
+        ]
     );
 }
 
